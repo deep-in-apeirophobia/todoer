@@ -1,0 +1,13 @@
+# How `ap deploy` runs this service. No tag on the image: the checked-out commit.
+name: todoer
+image: ghcr.io/deep-in-apeirophobia/todoer
+port: 8080
+size: small
+health_path: /healthz
+public_host: todoer.atrin.dev
+database: true
+env:
+  PUBLIC_URL: https://todoer.atrin.dev
+  # Who may sign in: DIDs separated by commas, or * for every Bluesky account.
+  ALLOWED_DIDS: did:plc:2hbnldkrs5zc6eny35gj7zha # atrin.dev
+  GOMEMLIMIT: 48MiB
