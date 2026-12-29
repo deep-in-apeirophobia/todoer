@@ -18,12 +18,14 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/deep-in-apeirophobia/todoer/internal/auth"
+	"github.com/deep-in-apeirophobia/todoer/internal/backend"
 	"github.com/deep-in-apeirophobia/todoer/internal/store"
 )
 
 type Config struct {
-	Store *store.Store
-	Login *auth.Login
+	Store   *store.Store
+	Backend *backend.Backend
+	Login   *auth.Login
 	// Allowed is checked on every request, not only at sign-in.
 	Allowed auth.Allowlist
 	// PublicURL is the origin the app is used at.
@@ -52,6 +54,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET "+auth.CallbackPath, s.callback)
 	mux.HandleFunc("POST /auth/login", s.login)
 	mux.HandleFunc("POST /auth/logout", s.logout)
+	mux.HandleFunc("POST /auth/storage", s.move)
 	mux.Handle("/mcp", s.mcp())
 
 	api := func(pattern string, h func(*http.Request, caller) (any, error)) {
@@ -144,66 +147,199 @@ func (s *server) loginInfo(w http.ResponseWriter, _ *http.Request) {
 // login takes the sign-in form. On failure the page is shown again with a
 // reason it knows how to word.
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
-	fail := func(reason string) { http.Redirect(w, r, "/login?error="+reason, http.StatusSeeOther) }
 	if !s.logins.Allow() {
-		fail("busy")
+		redirect(w, r, "/login?error=busy")
 		return
 	}
 	if s.DevDID != "" {
-		s.signIn(w, r, auth.Account{DID: s.DevDID, Handle: "dev.local"})
+		s.signIn(w, r, auth.Account{DID: s.DevDID, Handle: "dev.local"}, store.Server)
 		return
 	}
-	to, state, err := s.Login.Start(r.Context(), r.PostFormValue("handle"))
+	s.start(w, r, r.PostFormValue("handle"), "/login", func(did string) (auth.Flow, error) {
+		at, _, err := s.Store.Storage(r.Context(), did)
+		if errors.Is(err, store.ErrNotFound) {
+			at, err = store.AtProto, nil // the default for a new account
+		}
+		return auth.Flow{Space: at == store.AtProto}, err
+	})
+}
+
+// start sends the browser to the account's authorization server, or back to
+// page with a reason.
+func (s *server) start(w http.ResponseWriter, r *http.Request, identifier, page string, plan func(string) (auth.Flow, error)) {
+	to, state, err := s.Login.Start(r.Context(), identifier, plan)
 	switch {
 	case errors.Is(err, auth.ErrNeedHandle):
-		fail("handle")
+		redirect(w, r, page+"?error=handle")
 	case errors.Is(err, auth.ErrNotAllowed):
-		fail("not_allowed")
+		redirect(w, r, page+"?error=not_allowed")
 	case err != nil:
 		s.Log.Error("starting a sign-in failed", "err", err)
-		fail("failed")
+		redirect(w, r, page+"?error=failed")
 	default:
 		// The state is bound to this browser, so nobody can be made to
 		// finish a sign-in somebody else started.
 		s.setCookie(w, "login", state, auth.LoginStateTTL)
-		http.Redirect(w, r, to, http.StatusSeeOther)
+		redirect(w, r, to)
 	}
 }
 
+func redirect(w http.ResponseWriter, r *http.Request, to string) {
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
 func (s *server) callback(w http.ResponseWriter, r *http.Request) {
-	fail := func(reason string) { http.Redirect(w, r, "/login?error="+reason, http.StatusSeeOther) }
 	if !s.logins.Allow() {
-		fail("busy")
+		redirect(w, r, "/login?error=busy")
 		return
 	}
 	want, got := s.cookie(r, "login"), r.URL.Query().Get("state")
 	s.setCookie(w, "login", "", 0)
 	if want == "" || subtle.ConstantTimeCompare([]byte(want), []byte(got)) != 1 {
-		fail("expired")
+		redirect(w, r, "/login?error=expired")
 		return
 	}
-	acct, err := s.Login.Finish(r.Context(), r.URL.Query())
+	res, err := s.Login.Finish(r.Context(), r.URL.Query())
+	page := "/login"
+	if res.Flow.Move {
+		page = "/settings"
+	}
 	if err != nil {
 		s.Log.Error("finishing a sign-in failed", "err", err)
-		if errors.Is(err, auth.ErrNotAllowed) {
-			fail("not_allowed")
-		} else {
-			fail("failed")
-		}
-		return
 	}
-	s.signIn(w, r, acct)
+	switch {
+	case errors.Is(err, auth.ErrNoSpace) && !res.Flow.Move:
+		s.withoutSpace(w, r, res.DID)
+	case errors.Is(err, auth.ErrNoSpace):
+		redirect(w, r, page+"?error=no_space")
+	case errors.Is(err, auth.ErrDenied):
+		redirect(w, r, page+"?error=denied")
+	case errors.Is(err, auth.ErrNotAllowed):
+		redirect(w, r, page+"?error=not_allowed")
+	case err != nil:
+		redirect(w, r, page+"?error=failed")
+	case res.Flow.Move:
+		s.finishMove(w, r, res)
+	case res.Session != nil:
+		s.signInWithSpace(w, r, res)
+	default:
+		s.signIn(w, r, res.Account, store.Server)
+	}
 }
 
-func (s *server) signIn(w http.ResponseWriter, r *http.Request, acct auth.Account) {
-	secret, err := s.Store.SignIn(r.Context(), acct.DID, acct.Handle)
+// withoutSpace handles a sign-in whose server gave no access to a space. A new
+// account signs in once more, for its identity only, and keeps its todos here.
+// One whose todos are in a space cannot do without.
+func (s *server) withoutSpace(w http.ResponseWriter, r *http.Request, did string) {
+	_, err := s.Store.User(r.Context(), did)
+	if errors.Is(err, store.ErrNotFound) {
+		s.start(w, r, did, "/login", func(string) (auth.Flow, error) { return auth.Flow{}, nil })
+		return
+	}
+	redirect(w, r, "/login?error=no_space")
+}
+
+// signInWithSpace signs in an account that gave access to its space.
+func (s *server) signInWithSpace(w http.ResponseWriter, r *http.Request, res auth.Result) {
+	_, err := s.Store.User(r.Context(), res.DID)
+	isNew := errors.Is(err, store.ErrNotFound)
+	if err != nil && !isNew {
+		s.signInFailed(w, r, err)
+		go s.Login.Revoke(res.Session)
+		return
+	}
+	secret, err := s.Store.SignIn(r.Context(), res.DID, res.Handle, store.AtProto)
 	if err != nil {
-		s.Log.Error("opening a session failed", "err", err)
-		http.Redirect(w, r, "/login?error=failed", http.StatusSeeOther)
+		s.signInFailed(w, r, err)
+		go s.Login.Revoke(res.Session)
+		return
+	}
+	if err := s.Backend.Connect(r.Context(), res.Session); err != nil {
+		if !isNew {
+			s.signInFailed(w, r, err)
+			return
+		}
+		// Their server agreed to a space and then did not make one.
+		s.Log.Warn("a new account has no space, so its todos are kept here", "err", err)
+		if err := errors.Join(s.Backend.Disconnect(r.Context(), res.DID), s.Store.SetStorage(r.Context(), res.DID, store.Server)); err != nil {
+			s.signInFailed(w, r, err)
+			return
+		}
+	}
+	s.setCookie(w, "session", secret, store.SessionTTL)
+	redirect(w, r, "/")
+}
+
+func (s *server) signInFailed(w http.ResponseWriter, r *http.Request, err error) {
+	s.Log.Error("opening a session failed", "err", err)
+	redirect(w, r, "/login?error=failed")
+}
+
+// signIn opens a session. storage is for an account that is new.
+func (s *server) signIn(w http.ResponseWriter, r *http.Request, acct auth.Account, storage store.Storage) {
+	secret, err := s.Store.SignIn(r.Context(), acct.DID, acct.Handle, storage)
+	if err != nil {
+		s.signInFailed(w, r, err)
 		return
 	}
 	s.setCookie(w, "session", secret, store.SessionTTL)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	redirect(w, r, "/")
+}
+
+// move takes the form that says where the todos should be. Moving to a space
+// goes by way of the authorization server, which asks the user to allow it.
+func (s *server) move(w http.ResponseWriter, r *http.Request) {
+	c, err := s.caller(w, r)
+	if err != nil || c.Agent != "" {
+		redirect(w, r, "/login")
+		return
+	}
+	switch store.Storage(r.PostFormValue("to")) {
+	case store.AtProto:
+		if !s.logins.Allow() {
+			redirect(w, r, "/settings?error=busy")
+			return
+		}
+		s.start(w, r, c.DID, "/settings", func(string) (auth.Flow, error) { return auth.Flow{Space: true, Move: true}, nil })
+	case store.Server:
+		if err := s.Backend.MoveToServer(r.Context(), c.User); err != nil {
+			s.moveFailed(w, r, err)
+			return
+		}
+		s.hub.notify(c.DID)
+		redirect(w, r, "/settings?moved=server")
+	default:
+		redirect(w, r, "/settings")
+	}
+}
+
+func (s *server) finishMove(w http.ResponseWriter, r *http.Request, res auth.Result) {
+	c, err := s.caller(w, r)
+	if err != nil || c.DID != res.DID {
+		go s.Login.Revoke(res.Session)
+		redirect(w, r, "/login?error=expired")
+		return
+	}
+	err = s.Backend.Connect(r.Context(), res.Session)
+	if err == nil {
+		err = s.Backend.MoveToSpace(r.Context(), c.User)
+	}
+	if err != nil {
+		s.Backend.AbandonMove(r.Context(), c.DID)
+		s.moveFailed(w, r, err)
+		return
+	}
+	s.hub.notify(c.DID)
+	redirect(w, r, "/settings?moved=atproto")
+}
+
+func (s *server) moveFailed(w http.ResponseWriter, r *http.Request, err error) {
+	s.Log.Error("moving todos failed", "err", err)
+	if errors.Is(err, store.ErrSignInAgain) {
+		redirect(w, r, "/login?error=sign_in_again")
+		return
+	}
+	redirect(w, r, "/settings?error=move_failed")
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
@@ -225,6 +361,9 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 type caller struct {
 	store.User
 	Agent string
+	// todos is where the account's todos are. Set by withTodos.
+	todos   store.Todos
+	storage store.Storage
 }
 
 var (
@@ -274,6 +413,12 @@ func (s *server) caller(w http.ResponseWriter, r *http.Request) (caller, error) 
 	return caller{User: u}, nil
 }
 
+// withTodos finds the caller's todos, which do not move until release.
+func (s *server) withTodos(ctx context.Context, c caller) (_ caller, release func(), err error) {
+	c.todos, c.storage, release, err = s.Backend.Todos(ctx, c.DID)
+	return c, release, err
+}
+
 // --- JSON ---
 
 func (s *server) api(h func(*http.Request, caller) (any, error)) http.HandlerFunc {
@@ -283,6 +428,12 @@ func (s *server) api(h func(*http.Request, caller) (any, error)) http.HandlerFun
 			s.fail(w, r, err)
 			return
 		}
+		c, release, err := s.withTodos(r.Context(), c)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		defer release()
 		v, err := h(r, c)
 		if err != nil {
 			s.fail(w, r, err)
@@ -308,10 +459,13 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 
 func status(err error) int {
 	var invalid store.Invalid
+	var unavailable store.Unavailable
 	switch {
+	case errors.As(err, &unavailable):
+		return http.StatusBadGateway
 	case errors.As(err, &invalid):
 		return http.StatusBadRequest
-	case errors.Is(err, errSignedOut):
+	case errors.Is(err, errSignedOut), errors.Is(err, store.ErrSignInAgain):
 		return http.StatusUnauthorized
 	case errors.Is(err, errSessionOnly):
 		return http.StatusForbidden
@@ -327,7 +481,11 @@ func writeError(w http.ResponseWriter, err error) {
 	if code == http.StatusInternalServerError {
 		msg = "something went wrong"
 	}
-	writeJSON(w, code, map[string]string{"error": msg})
+	out := map[string]string{"error": msg}
+	if errors.Is(err, store.ErrSignInAgain) {
+		out["reason"] = "sign_in_again"
+	}
+	writeJSON(w, code, out)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

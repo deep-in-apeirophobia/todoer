@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -32,22 +33,22 @@ func (s *server) mcp() http.Handler {
 		Todos    []store.Todo `json:"todos"`
 		Projects []string     `json:"projects" jsonschema:"project names in use"`
 	}
-	list := func(get func(context.Context, store.User) ([]store.Todo, error)) func(context.Context, caller, none) (todosOut, error) {
+	list := func(get func(store.Todos, context.Context, store.User) ([]store.Todo, error)) func(context.Context, caller, none) (todosOut, error) {
 		return func(ctx context.Context, c caller, _ none) (out todosOut, err error) {
 			out.Today = s.Store.Today(c.User)
-			if out.Todos, err = get(ctx, c.User); err != nil {
+			if out.Todos, err = get(c.todos, ctx, c.User); err != nil {
 				return out, err
 			}
-			out.Projects, err = s.Store.Projects(ctx, c.User)
+			out.Projects, err = c.todos.Projects(ctx, c.User)
 			return out, err
 		}
 	}
 	tool(s, srv, &mcp.Tool{Name: "get_today", Annotations: read,
 		Description: "Today's todo list in the user's order, most important first, with subitems."},
-		list(s.Store.OnToday))
+		list(store.Todos.OnToday))
 	tool(s, srv, &mcp.Tool{Name: "get_inbox", Annotations: read,
 		Description: "Tasks agents have collected that the user has not put on a day yet, newest first."},
-		list(s.Store.InInbox))
+		list(store.Todos.InInbox))
 
 	type pastIn struct {
 		Days   int        `json:"days,omitempty" jsonschema:"how many days that had todos to return, 1 to 60. Default 7"`
@@ -62,7 +63,7 @@ func (s *server) mcp() http.Handler {
 			if in.Days == 0 {
 				in.Days = 7
 			}
-			out.Days, err = s.Store.Past(ctx, c.User, in.Before, in.Days)
+			out.Days, err = c.todos.Past(ctx, c.User, in.Before, in.Days)
 			return out, err
 		})
 
@@ -84,7 +85,7 @@ func (s *server) mcp() http.Handler {
 			}
 			for _, n := range in.Tasks {
 				n.AddedBy = c.Agent
-				t, added, err := s.Store.Add(ctx, c.User, n)
+				t, added, err := c.todos.Add(ctx, c.User, n)
 				if err != nil {
 					if len(out.Results) > 0 {
 						s.hub.notify(c.DID)
@@ -106,7 +107,7 @@ func (s *server) mcp() http.Handler {
 	tool(s, srv, &mcp.Tool{Name: "update_task", Annotations: write,
 		Description: "Change a task: only the fields you send. Also marks it done or not done, and moves it between today and the inbox, or from a past day back to today."},
 		func(ctx context.Context, c caller, in updateIn) (out todoOut, err error) {
-			out.Todo, err = s.Store.Update(ctx, c.User, in.ID, in.Patch)
+			out.Todo, err = c.todos.Update(ctx, c.User, in.ID, in.Patch)
 			return out, err
 		})
 
@@ -124,11 +125,11 @@ func (s *server) mcp() http.Handler {
 				if in.Title == nil {
 					return out, store.Invalid("title is empty")
 				}
-				out.Todo, err = s.Store.AddSubitem(ctx, c.User, in.TaskID, *in.Title)
+				out.Todo, err = c.todos.AddSubitem(ctx, c.User, in.TaskID, *in.Title)
 			case "update":
-				out.Todo, err = s.Store.UpdateSubitem(ctx, c.User, in.SubitemID, in.SubPatch)
+				out.Todo, err = c.todos.UpdateSubitem(ctx, c.User, in.SubitemID, in.SubPatch)
 			case "delete":
-				out.Todo, err = s.Store.DeleteSubitem(ctx, c.User, in.SubitemID)
+				out.Todo, err = c.todos.DeleteSubitem(ctx, c.User, in.SubitemID)
 			default:
 				err = store.Invalid("action must be add, update or delete")
 			}
@@ -141,10 +142,10 @@ func (s *server) mcp() http.Handler {
 	tool(s, srv, &mcp.Tool{Name: "reorder_today", Annotations: write,
 		Description: "Put today's list in a new order. The order is the user's own priority: change it only when they ask."},
 		func(ctx context.Context, c caller, in reorderIn) (todosOut, error) {
-			if err := s.Store.Reorder(ctx, c.User, in.IDs); err != nil {
+			if err := c.todos.Reorder(ctx, c.User, in.IDs); err != nil {
 				return todosOut{}, err
 			}
-			return list(s.Store.OnToday)(ctx, c, none{})
+			return list(store.Todos.OnToday)(ctx, c, none{})
 		})
 
 	type deleteIn struct {
@@ -156,7 +157,7 @@ func (s *server) mcp() http.Handler {
 	tool(s, srv, &mcp.Tool{Name: "delete_task", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(false)},
 		Description: "Delete a task, only when the user asks for that. Finished tasks are marked done with update_task instead."},
 		func(ctx context.Context, c caller, in deleteIn) (deleteOut, error) {
-			err := s.Store.Delete(ctx, c.User, in.ID)
+			err := c.todos.Delete(ctx, c.User, in.ID)
 			return deleteOut{err == nil}, err
 		})
 
@@ -188,7 +189,15 @@ func tool[In, Out any](s *server, srv *mcp.Server, t *mcp.Tool, h func(context.C
 		if !ok {
 			return nil, zero, errSignedOut
 		}
-		out, err := h(ctx, c, in)
+		c, release, err := s.withTodos(ctx, c)
+		var out Out
+		if err == nil {
+			defer release()
+			out, err = h(ctx, c, in)
+		}
+		if errors.Is(err, store.ErrSignInAgain) {
+			err = fmt.Errorf("%w at %s", err, s.PublicURL)
+		}
 		if err != nil {
 			if status(err) == http.StatusInternalServerError {
 				s.Log.Error("tool failed", "tool", t.Name, "err", err)

@@ -1,6 +1,7 @@
 // Package oauthtest is an in-process fake of the AT Protocol identity and
 // OAuth world for tests: a PLC directory, PDSes (protected resource
 // metadata) and authorization servers (metadata, PAR, token, revocation).
+// The PDSes also keep spaces, with the parts of com.atproto.space todoer uses.
 // One TLS server answers for every host name; the client it returns dials
 // that server whatever the host, so the production code's "https, no port"
 // rules hold.
@@ -16,16 +17,19 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -44,11 +48,32 @@ type World struct {
 	// the login hint the flow started with.
 	Sub string
 
-	pars     map[string]par // request_uri -> PAR
-	codes    map[string]par // code -> PAR
+	// NoSpaces makes the authorization servers refuse space scopes, as one that
+	// predates spaces does.
+	NoSpaces bool
+	// Down makes the PDSes answer every space request with a 500.
+	Down bool
+	// Lose makes them drop every write after this many while saying it was
+	// stored. Negative: never.
+	Lose int
+	// Spaces holds the records: DID -> rkey -> record. A DID without an entry
+	// has no space.
+	Spaces map[string]map[string]json.RawMessage
+	// Calls counts space requests by method name.
+	Calls map[string]int
+
+	revs     map[string]int
+	tokens   map[string]token // access and refresh tokens
+	pars     map[string]par   // request_uri -> PAR
+	codes    map[string]par   // code -> PAR
 	nonce    string
 	Revoked  []string
 	PARCount int
+}
+
+type token struct {
+	did, scope, jkt string
+	refresh         bool
 }
 
 type par struct {
@@ -65,6 +90,11 @@ func New() *World {
 		pars:    map[string]par{},
 		codes:   map[string]par{},
 		nonce:   "nonce-1",
+		Lose:    -1,
+		Spaces:  map[string]map[string]json.RawMessage{},
+		Calls:   map[string]int{},
+		revs:    map[string]int{},
+		tokens:  map[string]token{},
 	}
 	w.Server = httptest.NewTLSServer(http.HandlerFunc(w.serve))
 	return w
@@ -88,7 +118,7 @@ func (w *World) Client() *http.Client {
 const PLCURL = "https://plc.test"
 
 // Approve plays the user approving the request at the authorization
-// endpoint the panel redirected to, and returns the callback query the
+// endpoint the server redirected to, and returns the callback query the
 // authorization server would send the browser back with.
 func (w *World) Approve(location string) (url.Values, error) {
 	u, err := url.Parse(location)
@@ -106,6 +136,9 @@ func (w *World) Approve(location string) (url.Values, error) {
 	}
 	if u.Scheme+"://"+u.Host != p.issuer || u.Path != "/oauth/authorize" {
 		return nil, fmt.Errorf("authorization endpoint %s is not the issuer's", location)
+	}
+	if w.NoSpaces && strings.Contains(p.form.Get("scope"), "space:") {
+		return url.Values{"error": {"invalid_scope"}, "state": {p.form.Get("state")}, "iss": {p.issuer}}, nil
 	}
 	code := fmt.Sprintf("code-%d", len(w.codes)+1)
 	w.codes[code] = p
@@ -149,10 +182,13 @@ func (w *World) serve(rw http.ResponseWriter, r *http.Request) {
 		w.servePAR(rw, r, "https://"+host)
 	case r.URL.Path == "/oauth/token" && r.Method == http.MethodPost:
 		w.serveToken(rw, r, "https://"+host)
+	case strings.HasPrefix(r.URL.Path, "/xrpc/com.atproto.space."):
+		w.serveSpace(rw, r, "https://"+host)
 	case r.URL.Path == "/oauth/revoke" && r.Method == http.MethodPost:
 		r.ParseForm()
 		w.mu.Lock()
 		w.Revoked = append(w.Revoked, r.PostForm.Get("token"))
+		delete(w.tokens, r.PostForm.Get("token"))
 		w.mu.Unlock()
 		rw.Header().Set("DPoP-Nonce", w.nonce)
 		rw.WriteHeader(200)
@@ -232,6 +268,16 @@ func (w *World) serveToken(rw http.ResponseWriter, r *http.Request, iss string) 
 		return
 	}
 	f := r.PostForm
+	if f.Get("grant_type") == "refresh_token" {
+		old, ok := w.tokens[f.Get("refresh_token")]
+		if !ok || !old.refresh || old.jkt != jkt {
+			oauthError(rw, w.nonce, "invalid_grant")
+			return
+		}
+		delete(w.tokens, f.Get("refresh_token"))
+		w.issue(rw, old.did, old.scope, jkt)
+		return
+	}
 	p, ok := w.codes[f.Get("code")]
 	delete(w.codes, f.Get("code"))
 	if !ok || p.issuer != iss || f.Get("grant_type") != "authorization_code" {
@@ -248,11 +294,174 @@ func (w *World) serveToken(rw http.ResponseWriter, r *http.Request, iss string) 
 	if w.Sub != "" {
 		sub = w.Sub
 	}
+	w.issue(rw, sub, strings.Replace(p.form.Get("scope"), "?", "?authority="+sub+"&", 1), jkt)
+}
+
+// issue answers with new tokens. Call it with mu held.
+func (w *World) issue(rw http.ResponseWriter, did, scope, jkt string) {
+	access, refresh := "access-"+rand.Text(), "refresh-"+rand.Text()
+	w.tokens[access] = token{did: did, scope: scope, jkt: jkt}
+	w.tokens[refresh] = token{did: did, scope: scope, jkt: jkt, refresh: true}
 	rw.Header().Set("DPoP-Nonce", w.nonce)
 	writeJSON(rw, 200, map[string]any{
-		"access_token": "access-secret", "token_type": "DPoP", "refresh_token": "refresh-secret",
-		"scope": "atproto", "sub": sub, "expires_in": 300,
+		"access_token": access, "token_type": "DPoP", "refresh_token": refresh,
+		"scope": scope, "sub": did, "expires_in": 300,
 	})
+}
+
+// Expire makes every access token invalid, so that clients have to refresh.
+// With all, refresh tokens too: the user has withdrawn access.
+func (w *World) Expire(all bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for t, v := range w.tokens {
+		if all || !v.refresh {
+			delete(w.tokens, t)
+		}
+	}
+}
+
+// Touch counts a change made to Spaces from outside.
+func (w *World) Touch(did string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.revs[did]++
+}
+
+// LiveTokens is how many tokens could still be used.
+func (w *World) LiveTokens() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.tokens)
+}
+
+// serveSpace is the com.atproto.space methods todoer calls, for the one space
+// it uses.
+func (w *World) serveSpace(rw http.ResponseWriter, r *http.Request, origin string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	fail := func(code int, name string) { writeJSON(rw, code, map[string]string{"error": name, "message": name}) }
+
+	secret, _ := strings.CutPrefix(r.Header.Get("Authorization"), "DPoP ")
+	tok, ok := w.tokens[secret]
+	if !ok || tok.refresh {
+		rw.Header().Set("WWW-Authenticate", `DPoP error="invalid_token"`)
+		fail(401, "InvalidToken")
+		return
+	}
+	jkt, err := checkDPoP(r, origin+r.URL.Path, w.nonce)
+	if err == errNonce {
+		rw.Header().Set("DPoP-Nonce", w.nonce)
+		rw.Header().Set("WWW-Authenticate", `DPoP error="use_dpop_nonce"`)
+		fail(401, "UseDpopNonce")
+		return
+	}
+	if err != nil || jkt != tok.jkt {
+		fail(401, "BadDpopProof")
+		return
+	}
+	if !strings.Contains(tok.scope, "space:dev.atrin.todoer.list?authority="+tok.did) {
+		fail(403, "ScopeMissingError")
+		return
+	}
+	method := strings.TrimPrefix(r.URL.Path, "/xrpc/com.atproto.space.")
+	w.Calls[method]++
+	if w.Down {
+		fail(500, "InternalServerError")
+		return
+	}
+	space := "at:space/" + tok.did + "/dev.atrin.todoer.list/self"
+	records, exists := w.Spaces[tok.did]
+	if r.Method == http.MethodGet {
+		if q := r.URL.Query(); q.Get("space") != space || q.Get("repo") != tok.did {
+			fail(403, "Forbidden")
+			return
+		}
+	}
+	switch method {
+	case "createSpace":
+		if exists {
+			fail(400, "SpaceAlreadyExists")
+			return
+		}
+		w.Spaces[tok.did] = map[string]json.RawMessage{}
+		writeJSON(rw, 200, map[string]string{"space": space})
+	case "getLatestCommit":
+		if w.revs[tok.did] == 0 {
+			fail(400, "RepoNotFound")
+			return
+		}
+		writeJSON(rw, 200, map[string]any{"commit": map[string]any{"rev": fmt.Sprintf("rev%08d", w.revs[tok.did])}})
+	case "listRecords":
+		// Pages are kept small to exercise the cursor.
+		keys := slices.Sorted(maps.Keys(records))
+		page := []map[string]any{}
+		cursor := ""
+		for _, k := range keys {
+			if k <= r.URL.Query().Get("cursor") {
+				continue
+			}
+			if len(page) == 3 {
+				cursor = page[2]["rkey"].(string)
+				break
+			}
+			page = append(page, map[string]any{"collection": "dev.atrin.todoer.todo", "rkey": k, "cid": "cid", "value": records[k]})
+		}
+		out := map[string]any{"records": page}
+		if cursor != "" {
+			out["cursor"] = cursor
+		}
+		writeJSON(rw, 200, out)
+	case "applyWrites":
+		var in struct {
+			Space, Repo string
+			Writes      []struct {
+				Type       string `json:"$type"`
+				Collection string
+				RKey       string
+				Value      json.RawMessage
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Space != space || in.Repo != tok.did || len(in.Writes) > 200 {
+			fail(400, "InvalidRequest")
+			return
+		}
+		if !exists {
+			fail(400, "SpaceNotFound")
+			return
+		}
+		next := maps.Clone(records)
+		for _, wr := range in.Writes {
+			_, there := next[wr.RKey]
+			switch op := strings.TrimPrefix(wr.Type, "com.atproto.space.applyWrites#"); {
+			case wr.Collection != "dev.atrin.todoer.todo":
+				fail(403, "ScopeMissingError")
+				return
+			case op == "create" && there:
+				fail(400, "RecordAlreadyExists")
+				return
+			case (op == "update" || op == "delete") && !there:
+				fail(400, "RecordNotFound")
+				return
+			case op == "delete":
+				delete(next, wr.RKey)
+			case op == "create" || op == "update":
+				if w.Lose == 0 {
+					continue
+				}
+				w.Lose--
+				next[wr.RKey] = wr.Value
+			default:
+				fail(400, "InvalidRequest")
+				return
+			}
+		}
+		w.Spaces[tok.did] = next
+		w.revs[tok.did]++
+		writeJSON(rw, 200, map[string]any{"results": []any{}})
+	default:
+		fail(501, "MethodNotImplemented")
+	}
 }
 
 var errNonce = fmt.Errorf("nonce required")

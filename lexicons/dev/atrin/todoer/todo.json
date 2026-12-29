@@ -1,0 +1,48 @@
+{
+  "lexicon": 1,
+  "id": "dev.atrin.todoer.todo",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A todo. The record key is its number, which is unique in the space.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["title", "position", "createdAt"],
+        "properties": {
+          "title": { "type": "string", "maxGraphemes": 500, "maxLength": 5000 },
+          "day": {
+            "type": "string",
+            "description": "The day whose list it is on, YYYY-MM-DD. Without one it is in the inbox."
+          },
+          "position": { "type": "integer", "description": "Order in its list, lowest first." },
+          "urgent": { "type": "boolean" },
+          "notes": { "type": "string", "maxGraphemes": 10000, "maxLength": 100000 },
+          "deadline": { "type": "string", "description": "YYYY-MM-DD" },
+          "project": { "type": "string" },
+          "subitems": { "type": "array", "maxLength": 100, "items": { "type": "ref", "ref": "#subitem" } },
+          "source": { "type": "string", "description": "Channel it came from, such as email or slack." },
+          "sourceRef": { "type": "string", "description": "ID of the message in that channel. Used once per source." },
+          "sourceUrl": { "type": "string", "format": "uri" },
+          "addedBy": { "type": "string", "description": "Name of the agent that added it." },
+          "doneAt": { "type": "string", "format": "datetime" },
+          "createdAt": { "type": "string", "format": "datetime" },
+          "deletedAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "Hidden, but kept so that it can be restored and its message is not added again."
+          }
+        }
+      }
+    },
+    "subitem": {
+      "type": "object",
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "type": "integer", "description": "Unique among the subitems of the space." },
+        "title": { "type": "string", "maxGraphemes": 500, "maxLength": 5000 },
+        "done": { "type": "boolean" }
+      }
+    }
+  }
+}

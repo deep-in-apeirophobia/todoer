@@ -63,22 +63,26 @@ type User struct {
 	TZ     string `json:"tz"`
 }
 
-// Today is the current date where the user is.
-func (s *Store) Today(u User) Date {
+// TodayAt is the date where the user is at a moment.
+func (u User) TodayAt(now time.Time) Date {
 	loc, err := time.LoadLocation(u.TZ)
 	if err != nil {
 		loc = time.UTC
 	}
-	return dateOf(s.Now().In(loc))
+	return Date(now.In(loc).Format(time.DateOnly))
 }
 
-// SignIn records the user and opens a session. It returns the session's
-// secret, which is not stored.
-func (s *Store) SignIn(ctx context.Context, did, handle string) (string, error) {
+// Today is the current date where the user is.
+func (s *Store) Today(u User) Date { return u.TodayAt(s.Now()) }
+
+// SignIn records the user and opens a session. storage is where the todos of a
+// user who is new will be. It returns the session's secret, which is not
+// stored.
+func (s *Store) SignIn(ctx context.Context, did, handle string, storage Storage) (string, error) {
 	secret := rand.Text()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO users (did, handle) VALUES ($1, $2)
-			ON CONFLICT (did) DO UPDATE SET handle = excluded.handle`, did, handle); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO users (did, handle, storage) VALUES ($1, $2, $3)
+			ON CONFLICT (did) DO UPDATE SET handle = excluded.handle`, did, handle, storage); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE expires_at < $1`, s.Now()); err != nil {

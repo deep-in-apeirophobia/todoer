@@ -16,8 +16,6 @@ import (
 // Date is a calendar day, YYYY-MM-DD. Empty means none.
 type Date string
 
-func dateOf(t time.Time) Date { return Date(t.Format(time.DateOnly)) }
-
 // Invalid is a problem with what the caller sent, in words for the caller.
 type Invalid string
 
@@ -99,9 +97,12 @@ type Counts struct {
 }
 
 const (
-	maxSubitems = 100
-	maxPastDays = 60
+	MaxSubitems = 100
+	MaxPastDays = 60
 )
+
+// ErrTooManySubitems is the answer to one more than that.
+var ErrTooManySubitems = Invalid(fmt.Sprintf("a todo can have at most %d subitems", MaxSubitems))
 
 const todoColumns = `t.id, coalesce(t.day::text, ''), t.title, t.notes, t.urgent, t.done_at IS NOT NULL, t.done_at,
 	coalesce(t.deadline::text, ''), t.project, t.source, t.source_url, t.added_by, t.created_at,
@@ -147,13 +148,13 @@ func (s *Store) InInbox(ctx context.Context, u User) ([]Todo, error) {
 // Past returns up to n finished days before the given one (empty: before
 // today), newest first. Days without todos are skipped.
 func (s *Store) Past(ctx context.Context, u User, before Date, n int) ([]Day, error) {
-	if err := before.check("before"); err != nil {
+	if err := before.Check("before"); err != nil {
 		return nil, err
 	}
 	if today := s.Today(u); before == "" || before > today {
 		before = today
 	}
-	n = min(max(n, 1), maxPastDays)
+	n = min(max(n, 1), MaxPastDays)
 	ts, err := todos(ctx, s.db, `t.did = $1 AND t.day IN (
 			SELECT DISTINCT day FROM todos WHERE did = $1 AND day < $2 AND deleted_at IS NULL ORDER BY day DESC LIMIT $3)
 		ORDER BY t.day DESC, t.position, t.id`, u.DID, before, n)
@@ -191,7 +192,7 @@ func (s *Store) Projects(ctx context.Context, u User) ([]string, error) {
 // has used before it adds nothing: added is false, and the todo is the
 // existing one, or only a title and no ID if that was deleted.
 func (s *Store) Add(ctx context.Context, u User, n NewTodo) (t Todo, added bool, err error) {
-	if err := n.clean(); err != nil {
+	if err := n.Clean(); err != nil {
 		return Todo{}, false, err
 	}
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -247,7 +248,7 @@ func lockUser(ctx context.Context, tx pgx.Tx, u User) error {
 // Update applies a patch. Finishing a todo that is still in the inbox files
 // it under today, so that it ends up in the history like everything else.
 func (s *Store) Update(ctx context.Context, u User, id int64, p Patch) (t Todo, err error) {
-	if err := p.clean(); err != nil {
+	if err := p.Clean(); err != nil {
 		return Todo{}, err
 	}
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -323,7 +324,7 @@ func (s *Store) Reorder(ctx context.Context, u User, ids []int64) error {
 }
 
 func (s *Store) AddSubitem(ctx context.Context, u User, todo int64, title string) (t Todo, err error) {
-	if title, err = text("title", title, 500, true); err != nil {
+	if title, err = CleanTitle(title); err != nil {
 		return Todo{}, err
 	}
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -334,8 +335,8 @@ func (s *Store) AddSubitem(ctx context.Context, u User, todo int64, title string
 		if err != nil {
 			return err
 		}
-		if len(old.Subitems) >= maxSubitems {
-			return Invalid(fmt.Sprintf("a todo can have at most %d subitems", maxSubitems))
+		if len(old.Subitems) >= MaxSubitems {
+			return ErrTooManySubitems
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO subitems (todo_id, title, position)
 			SELECT $1, $2, coalesce(max(position), 0) + 1 FROM subitems WHERE todo_id = $1`, todo, title); err != nil {
@@ -352,7 +353,7 @@ const ownSubitem = ` WHERE id = $2 AND todo_id IN (SELECT id FROM todos WHERE di
 
 func (s *Store) UpdateSubitem(ctx context.Context, u User, id int64, p SubPatch) (Todo, error) {
 	if p.Title != nil {
-		title, err := text("title", *p.Title, 500, true)
+		title, err := CleanTitle(*p.Title)
 		if err != nil {
 			return Todo{}, err
 		}
@@ -381,7 +382,8 @@ func affected(tag pgconn.CommandTag, err error) error {
 	return err
 }
 
-func (n *NewTodo) clean() (err error) {
+// Clean trims and checks what a caller sent. Both backends call it first.
+func (n *NewTodo) Clean() (err error) {
 	switch n.List {
 	case "":
 		n.List = Inbox
@@ -403,21 +405,22 @@ func (n *NewTodo) clean() (err error) {
 			return err
 		}
 	}
-	if len(n.Subitems) > maxSubitems {
-		return Invalid(fmt.Sprintf("a todo can have at most %d subitems", maxSubitems))
+	if len(n.Subitems) > MaxSubitems {
+		return ErrTooManySubitems
 	}
 	for i := range n.Subitems {
 		if n.Subitems[i], err = text("subitem", n.Subitems[i], 500, true); err != nil {
 			return err
 		}
 	}
-	if err := checkURL(n.SourceURL); err != nil {
+	if err := CheckURL(n.SourceURL); err != nil {
 		return err
 	}
-	return n.Deadline.check("deadline")
+	return n.Deadline.Check("deadline")
 }
 
-func (p *Patch) clean() error {
+// Clean trims and checks what a caller sent.
+func (p *Patch) Clean() error {
 	if p.List != nil && *p.List != Today && *p.List != Inbox {
 		return Invalid("list must be today or inbox")
 	}
@@ -440,17 +443,18 @@ func (p *Patch) clean() error {
 		*f.v = &s
 	}
 	if p.SourceURL != nil {
-		if err := checkURL(*p.SourceURL); err != nil {
+		if err := CheckURL(*p.SourceURL); err != nil {
 			return err
 		}
 	}
 	if p.Deadline != nil {
-		return p.Deadline.check("deadline")
+		return p.Deadline.Check("deadline")
 	}
 	return nil
 }
 
-func (d Date) check(field string) error {
+// Check reports a date that is not one.
+func (d Date) Check(field string) error {
 	if d == "" {
 		return nil
 	}
@@ -473,8 +477,8 @@ func text(field, s string, limit int, required bool) (string, error) {
 	return s, nil
 }
 
-// checkURL keeps javascript: and the like out of links the page renders.
-func checkURL(s string) error {
+// CheckURL keeps javascript: and the like out of links the page renders.
+func CheckURL(s string) error {
 	if s == "" {
 		return nil
 	}
@@ -483,6 +487,9 @@ func checkURL(s string) error {
 	}
 	return nil
 }
+
+// CleanTitle checks the title of a todo or a subitem.
+func CleanTitle(s string) (string, error) { return text("title", s, 500, true) }
 
 // CleanName checks the name of an agent token.
 func CleanName(s string) (string, error) { return text("name", s, 60, true) }

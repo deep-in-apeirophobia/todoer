@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -22,7 +23,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/deep-in-apeirophobia/todoer/internal/auth"
+	"github.com/deep-in-apeirophobia/todoer/internal/backend"
 	"github.com/deep-in-apeirophobia/todoer/internal/oauthtest"
+	"github.com/deep-in-apeirophobia/todoer/internal/space"
 	"github.com/deep-in-apeirophobia/todoer/internal/store"
 )
 
@@ -33,11 +36,13 @@ const (
 )
 
 type app struct {
-	t     *testing.T
-	srv   *httptest.Server
-	store *store.Store
-	world *oauthtest.World
-	now   time.Time
+	t       *testing.T
+	srv     *httptest.Server
+	store   *store.Store
+	cfg     Config
+	handler atomic.Pointer[http.Handler]
+	world   *oauthtest.World
+	now     time.Time
 }
 
 // newApp runs the server on a database of its own, with a fake Bluesky.
@@ -79,13 +84,19 @@ func newApp(t *testing.T, allowed string) *app {
 	}
 	a.srv = httptest.NewUnstartedServer(nil)
 	public := "http://" + a.srv.Listener.Addr().String()
-	login, err := auth.NewLogin(auth.LoginConfig{PublicURL: public, Allowed: list, HTTPClient: a.world.Client(), PLCURL: oauthtest.PLCURL})
+	login, err := auth.NewLogin(auth.LoginConfig{PublicURL: public, Allowed: list, SpaceScope: space.Scope, HTTPClient: a.world.Client(), PLCURL: oauthtest.PLCURL})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.srv.Config.Handler = New(Config{Store: st, Login: login, Allowed: list, PublicURL: public,
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if testing.Verbose() {
+		log = slog.New(slog.NewTextHandler(t.Output(), nil))
+	}
+	a.cfg = Config{Store: st, Backend: backend.New(st, login, log), Login: login, Allowed: list, PublicURL: public,
 		Files: fstest.MapFS{"index.html": {Data: []byte("<p>page")}, "assets/a.js": {Data: []byte("1")}},
-		Log:   slog.New(slog.NewTextHandler(io.Discard, nil))})
+		Log:   log}
+	a.handler.Store(new(New(a.cfg)))
+	a.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*a.handler.Load()).ServeHTTP(w, r) })
 	a.srv.Start()
 	t.Cleanup(func() {
 		a.srv.CloseClientConnections()
@@ -191,6 +202,31 @@ func (c *client) state() (st state) {
 	return st
 }
 
+// onBoth runs a test with the todos in a space and in the database. Accounts
+// that exist before the first sign-in keep the storage they have.
+func onBoth(t *testing.T, allowed string, test func(t *testing.T, a *app)) {
+	for _, at := range []store.Storage{store.AtProto, store.Server} {
+		t.Run(string(at), func(t *testing.T) {
+			a := newApp(t, allowed)
+			for _, did := range []string{alice, bob} {
+				if _, err := a.store.SignIn(t.Context(), did, "", at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			test(t, a)
+			for _, did := range []string{alice, bob} {
+				recs, err := a.store.Export(t.Context(), store.User{DID: did})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if at == store.AtProto && len(recs) != 0 || at == store.Server && len(a.world.Spaces[did]) != 0 {
+					t.Error("todos ended up in the other place")
+				}
+			}
+		})
+	}
+}
+
 func titles(ts []store.Todo) string {
 	var s []string
 	for _, t := range ts {
@@ -278,8 +314,9 @@ func TestCrossSiteRequestsAreRefused(t *testing.T) {
 	}
 }
 
-func TestTodayAndHistory(t *testing.T) {
-	a := newApp(t, alice)
+func TestTodayAndHistory(t *testing.T) { onBoth(t, alice, todayAndHistory) }
+
+func todayAndHistory(t *testing.T, a *app) {
 	c := a.signedIn(alice)
 	x := c.add(m{"title": " one ", "list": "today", "subitems": []string{"s1", "s2"}})
 	y := c.add(m{"title": "two", "list": "today", "urgent": true, "deadline": "2026-12-31", "project": "home"})
@@ -342,8 +379,9 @@ func TestTodayAndHistory(t *testing.T) {
 	}
 }
 
-func TestDayFollowsTheUsersTimezone(t *testing.T) {
-	a := newApp(t, alice)
+func TestDayFollowsTheUsersTimezone(t *testing.T) { onBoth(t, alice, dayFollowsTheUsersTimezone) }
+
+func dayFollowsTheUsersTimezone(t *testing.T, a *app) {
 	c := a.signedIn(alice)
 	a.now = time.Date(2026, 12, 29, 21, 0, 0, 0, time.UTC)
 	req, _ := http.NewRequest("GET", a.srv.URL+"/api/state", nil)
@@ -358,8 +396,9 @@ func TestDayFollowsTheUsersTimezone(t *testing.T) {
 	}
 }
 
-func TestInbox(t *testing.T) {
-	a := newApp(t, alice)
+func TestInbox(t *testing.T) { onBoth(t, alice, inbox) }
+
+func inbox(t *testing.T, a *app) {
 	c := a.signedIn(alice)
 	bot := c.agent("laptop")
 	mail := m{"title": "reply to Sam", "source": "Email", "source_ref": "<1@x>", "source_url": "https://mail.example/1"}
@@ -396,8 +435,9 @@ func TestInbox(t *testing.T) {
 	}
 }
 
-func TestBadInput(t *testing.T) {
-	a := newApp(t, alice)
+func TestBadInput(t *testing.T) { onBoth(t, alice, badInput) }
+
+func badInput(t *testing.T, a *app) {
 	c := a.signedIn(alice)
 	for _, in := range []m{
 		{}, {"title": "  "}, {"title": strings.Repeat("a", 501)}, {"title": "a\x00b"},
@@ -413,8 +453,9 @@ func TestBadInput(t *testing.T) {
 }
 
 // Every route that takes an ID must refuse another account's.
-func TestAccountsAreSeparate(t *testing.T) {
-	a := newApp(t, "*")
+func TestAccountsAreSeparate(t *testing.T) { onBoth(t, "*", accountsAreSeparate) }
+
+func accountsAreSeparate(t *testing.T, a *app) {
 	al, bo := a.signedIn(alice), a.signedIn(bob)
 	x := al.add(m{"title": "secret", "list": "today", "subitems": []string{"s"}, "source": "email", "source_ref": "1"})
 	todo, sub := fmt.Sprintf("/api/todos/%d", x.ID), fmt.Sprintf("/api/subitems/%d", x.Subitems[0].ID)
@@ -433,7 +474,7 @@ func TestAccountsAreSeparate(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 	// The same source_ref is another message in another account.
-	if y := bo.add(m{"title": "bob's", "source": "email", "source_ref": "1"}); y.Title != "bob's" || y.ID == x.ID {
+	if y := bo.add(m{"title": "bob's", "source": "email", "source_ref": "1"}); y.Title != "bob's" {
 		t.Fatalf("%+v", y)
 	}
 	if st := al.state(); titles(st.Todos) != "secret" || len(st.Todos[0].Subitems) != 1 || st.Todos[0].Subitems[0].Done {
@@ -476,8 +517,9 @@ func (c *client) mcp() (*mcp.ClientSession, error) {
 		HTTPClient: &http.Client{Transport: bearer(c.token)}, DisableStandaloneSSE: true}, nil)
 }
 
-func TestMCP(t *testing.T) {
-	a := newApp(t, alice)
+func TestMCP(t *testing.T) { onBoth(t, alice, mCP) }
+
+func mCP(t *testing.T, a *app) {
 	c := a.signedIn(alice)
 	bot := c.agent("laptop")
 	ses, err := bot.mcp()
@@ -550,7 +592,10 @@ func TestMCP(t *testing.T) {
 }
 
 func TestEventsReachThePageWhenAnAgentWrites(t *testing.T) {
-	a := newApp(t, alice)
+	onBoth(t, alice, eventsReachThePageWhenAnAgentWrites)
+}
+
+func eventsReachThePageWhenAnAgentWrites(t *testing.T, a *app) {
 	c := a.signedIn(alice)
 	bot := c.agent("laptop")
 	res, err := c.http.Get(a.srv.URL + "/api/events")

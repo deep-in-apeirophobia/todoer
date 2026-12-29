@@ -1,5 +1,7 @@
-// Package auth is the Bluesky sign-in: AT Protocol OAuth, used only to learn
-// which account is at the keyboard. It began as the silkroad panel's login
+// Package auth is the Bluesky sign-in: AT Protocol OAuth. For an account that
+// keeps its todos on this server it only establishes who is at the keyboard.
+// For one that keeps them in an atproto space it also gets lasting access to
+// that space. It began as the silkroad panel's login
 // package, extended from one account to a list of them.
 package auth
 
@@ -17,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
+	"github.com/bluesky-social/indigo/atproto/atcrypto"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -32,11 +36,19 @@ const (
 // LoginStateTTL bounds how long an OAuth round trip may take.
 const LoginStateTTL = 10 * time.Minute
 
-// Scope: authentication only. todoer never calls the account's PDS.
-var scopes = []string{"atproto"}
+// identityOnly is the scope that proves who somebody is and gives access to
+// nothing.
+const identityOnly = "atproto"
 
 // ErrNotAllowed means the account is not in ALLOWED_DIDS.
 var ErrNotAllowed = errors.New("this account is not allowed")
+
+// ErrNoSpace means the account's server did not give access to the space that
+// was asked for: it does not know spaces, or the user said no to that part.
+var ErrNoSpace = errors.New("no access to the space")
+
+// ErrDenied means the user declined.
+var ErrDenied = errors.New("the user declined")
 
 // ErrNeedHandle means several accounts may sign in, so the person has to say
 // which one is theirs.
@@ -50,6 +62,14 @@ type LoginConfig struct {
 	PublicURL string
 	// Allowed is who may sign in.
 	Allowed Allowlist
+
+	// SpaceScope is the permission to ask for when an account's todos are in a
+	// space.
+	SpaceScope string
+	// Key signs for this server as an OAuth client. With a key of its own a
+	// client is trusted for months without the user (as long as it keeps
+	// refreshing), without one for two weeks. Unused in loopback mode.
+	Key atcrypto.PrivateKey
 
 	// For tests. HTTPClient is used for every outbound request of the flow
 	// (DID documents, metadata, PAR, token, revocation); the default is a
@@ -108,6 +128,24 @@ func (a Allowlist) Only() (string, bool) {
 	return a.dids[0].String(), true
 }
 
+// Flow says what a sign-in is for.
+type Flow struct {
+	// Space asks for access to the account's todoer space.
+	Space bool
+	// Move is a signed-in user taking their todos to the space.
+	Move bool
+}
+
+// Result is a finished sign-in. On an error, DID and Flow say whose it was, if
+// that much is known.
+type Result struct {
+	Account
+	Flow Flow
+	// Session gives lasting access to the space. Only set for Flow.Space; the
+	// caller has to keep it or Revoke it.
+	Session *oauth.ClientSessionData
+}
+
 // Account is a signed-in account. Handle is for display only: it is what the
 // DID document claims.
 type Account struct{ DID, Handle string }
@@ -119,7 +157,9 @@ type Login struct {
 	app      *oauth.ClientApp
 	dir      identity.Directory
 	allowed  Allowlist
+	space    string
 	store    *memStore
+	data     *http.Client // for the account's PDS, whose answers can be longer
 	log      *slog.Logger
 	metadata []byte // nil in localhost mode
 	// Secure is false only in loopback development mode.
@@ -160,13 +200,21 @@ func NewLogin(cfg LoginConfig) (*Login, error) {
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: 10 * time.Second, Transport: limitTransport{ssrf.PublicOnlyTransport()}}
+		hc = &http.Client{Timeout: 10 * time.Second, Transport: limitTransport{ssrf.PublicOnlyTransport(), maxOAuthBody}}
+	}
+	data := cfg.HTTPClient
+	if data == nil {
+		data = &http.Client{Timeout: 30 * time.Second, Transport: limitTransport{ssrf.PublicOnlyTransport(), maxDataBody}}
 	}
 	if cfg.PLCURL == "" {
 		cfg.PLCURL = identity.DefaultPLCURL
 	}
 
 	callback := base + CallbackPath
+	scopes := []string{identityOnly}
+	if cfg.SpaceScope != "" {
+		scopes = append(scopes, cfg.SpaceScope)
+	}
 	var config oauth.ClientConfig
 	if loopback {
 		config = oauth.NewLocalhostConfig(callback, scopes)
@@ -174,6 +222,15 @@ func NewLogin(cfg LoginConfig) (*Login, error) {
 		config = oauth.NewPublicConfig(base+ClientMetadataPath, callback, scopes)
 	}
 	config.UserAgent = "todoer"
+	if !loopback && cfg.Key != nil {
+		pub, err := cfg.Key.PublicKey()
+		if err != nil {
+			return nil, err
+		}
+		if err := config.SetClientSecret(cfg.Key, pub.DIDKey()); err != nil {
+			return nil, err
+		}
+	}
 
 	store := newMemStore()
 	app := oauth.NewClientApp(&config, store)
@@ -191,12 +248,16 @@ func NewLogin(cfg LoginConfig) (*Login, error) {
 	}
 	app.Dir = dir
 
-	l := &Login{app: app, dir: dir, allowed: cfg.Allowed, store: store, log: cfg.Logger, Secure: !loopback}
+	l := &Login{app: app, dir: dir, allowed: cfg.Allowed, space: cfg.SpaceScope, store: store, data: data, log: cfg.Logger, Secure: !loopback}
 	if !loopback {
 		md := config.ClientMetadata()
 		name := "todoer"
 		md.ClientName = &name
 		md.ClientURI = &base
+		if config.IsConfidential() {
+			jwks := config.PublicJWKS()
+			md.JWKS = &jwks
+		}
 		if err := md.Validate(md.ClientID); err != nil {
 			return nil, fmt.Errorf("client metadata: %w", err)
 		}
@@ -213,8 +274,9 @@ func (l *Login) ClientMetadata() []byte { return l.metadata }
 // sends the pushed authorization request (PKCE S256, DPoP, login hint = the
 // DID) and returns the URL to send the browser to, and the state to bind to
 // the browser. identifier is a handle or a DID; it may be empty when only one
-// account is allowed.
-func (l *Login) Start(ctx context.Context, identifier string) (redirect, state string, err error) {
+// account is allowed. plan decides, once the account is known, what the sign-in
+// is for.
+func (l *Login) Start(ctx context.Context, identifier string, plan func(did string) (Flow, error)) (redirect, state string, err error) {
 	identifier = strings.TrimPrefix(strings.TrimSpace(identifier), "@")
 	if only, ok := l.allowed.Only(); ok {
 		identifier = only
@@ -232,6 +294,14 @@ func (l *Login) Start(ctx context.Context, identifier string) (redirect, state s
 	}
 	if !l.allowed.Allows(ident.DID.String()) {
 		return "", "", ErrNotAllowed
+	}
+	flow, err := plan(ident.DID.String())
+	if err != nil {
+		return "", "", err
+	}
+	scopes := []string{identityOnly}
+	if flow.Space {
+		scopes = append(scopes, l.space)
 	}
 	pds := ident.PDSEndpoint()
 	if pds == "" {
@@ -254,6 +324,7 @@ func (l *Login) Start(ctx context.Context, identifier string) (redirect, state s
 	if err := l.store.SaveAuthRequestInfo(ctx, *info); err != nil {
 		return "", "", err
 	}
+	l.store.setFlow(info.State, flow)
 	q := url.Values{"client_id": {l.app.Config.ClientID}, "request_uri": {info.RequestURI}}
 	// AuthorizationEndpoint was validated as an https URL without query.
 	return meta.AuthorizationEndpoint + "?" + q.Encode(), info.State, nil
@@ -269,49 +340,101 @@ func (l *Login) Start(ctx context.Context, identifier string) (redirect, state s
 //     resource metadata names this same authorization server, so the server
 //     that vouched for the DID is the one the DID currently delegates to.
 //
-// The OAuth tokens are revoked in the background and never stored.
-func (l *Login) Finish(ctx context.Context, q url.Values) (Account, error) {
+// Tokens that are not for a space are revoked in the background and never
+// stored.
+func (l *Login) Finish(ctx context.Context, q url.Values) (res Result, err error) {
+	res.DID, res.Flow = l.store.flow(q.Get("state"))
 	sess, err := l.app.ProcessCallback(ctx, q)
 	if err != nil {
-		return Account{}, err
+		var refused *oauth.AuthRequestCallbackError
+		if errors.As(err, &refused) {
+			switch {
+			case refused.ErrorCode == "invalid_scope" && res.Flow.Space:
+				return res, fmt.Errorf("%w: %w", ErrNoSpace, err)
+			case refused.ErrorCode == "access_denied":
+				return res, ErrDenied
+			}
+		}
+		return res, err
 	}
-	go l.revoke(sess.AccountDID, sess.SessionID)
+	l.store.DeleteSession(ctx, sess.AccountDID, sess.SessionID)
+	keep := false
+	defer func() {
+		if !keep {
+			go l.Revoke(sess)
+		}
+	}()
 
 	if !l.allowed.Allows(sess.AccountDID.String()) {
-		return Account{}, ErrNotAllowed
+		return res, ErrNotAllowed
 	}
-	if !slices.Contains(sess.Scopes, "atproto") {
-		return Account{}, errors.New("token response lacks the atproto scope")
+	if !slices.Contains(sess.Scopes, identityOnly) {
+		return res, errors.New("token response lacks the atproto scope")
 	}
 	ident, err := l.dir.LookupDID(ctx, sess.AccountDID)
 	if err != nil {
-		return Account{}, fmt.Errorf("re-resolving the DID: %w", err)
+		return res, fmt.Errorf("re-resolving the DID: %w", err)
 	}
 	if ident.DID != sess.AccountDID {
-		return Account{}, errors.New("DID document is for another DID")
+		return res, errors.New("DID document is for another DID")
 	}
 	pds := ident.PDSEndpoint()
 	if pds == "" {
-		return Account{}, errors.New("the DID document names no PDS")
+		return res, errors.New("the DID document names no PDS")
 	}
 	asURL, err := l.app.Resolver.ResolveAuthServerURL(ctx, pds)
 	if err != nil {
-		return Account{}, fmt.Errorf("re-resolving the authorization server: %w", err)
+		return res, fmt.Errorf("re-resolving the authorization server: %w", err)
 	}
 	if !sameOrigin(asURL, sess.AuthServerURL) {
-		return Account{}, errors.New("the authorization server does not serve this DID's PDS")
+		return res, errors.New("the authorization server does not serve this DID's PDS")
 	}
-	acct := Account{DID: ident.DID.String()}
+	res.DID = ident.DID.String()
 	if h, err := ident.DeclaredHandle(); err == nil {
-		acct.Handle = h.String()
+		res.Handle = h.String()
 	}
-	return acct, nil
+	if res.Flow.Space {
+		// The server writes the scope its own way, so look for the space type.
+		spaceType, _, _ := strings.Cut(l.space, "?")
+		if !slices.ContainsFunc(sess.Scopes, func(s string) bool { return strings.HasPrefix(s, spaceType+"?") || s == spaceType }) {
+			return res, ErrNoSpace
+		}
+		keep, res.Session = true, sess
+	}
+	return res, nil
 }
 
-func (l *Login) revoke(did syntax.DID, sessionID string) {
+// Client returns a client for the account's PDS. save is called with new
+// tokens each time they are refreshed. There must be only one client per
+// session: refreshing makes the previous tokens useless.
+func (l *Login) Client(sess *oauth.ClientSessionData, save func(context.Context, *oauth.ClientSessionData)) (*atclient.APIClient, error) {
+	cs, err := l.session(sess)
+	if err != nil {
+		return nil, err
+	}
+	cs.PersistSessionCallback = save
+	c := cs.APIClient()
+	c.Client = l.data
+	return c, nil
+}
+
+func (l *Login) session(sess *oauth.ClientSessionData) (*oauth.ClientSession, error) {
+	key, err := atcrypto.ParsePrivateMultibase(sess.DPoPPrivateKeyMultibase)
+	if err != nil {
+		return nil, errors.New("the stored OAuth session has no usable key")
+	}
+	return &oauth.ClientSession{Client: l.app.Client, Config: l.app.Config, Data: sess, DPoPPrivateKey: key}, nil
+}
+
+// Revoke ends an OAuth session at the authorization server.
+func (l *Login) Revoke(sess *oauth.ClientSessionData) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := l.app.Logout(ctx, did, sessionID); err != nil {
+	cs, err := l.session(sess)
+	if err == nil {
+		err = cs.RevokeSession(ctx)
+	}
+	if err != nil {
 		l.log.Warn("revoking the OAuth tokens failed; they expire on their own", "err", err)
 	}
 }
@@ -324,7 +447,7 @@ func sameOrigin(a, b string) bool {
 }
 
 // memStore keeps pending logins (one-time, ten minutes, at most 32) and
-// the OAuth session only until its tokens are revoked.
+// an OAuth session only until Finish takes it.
 type memStore struct {
 	mu       sync.Mutex
 	requests map[string]pending
@@ -333,6 +456,7 @@ type memStore struct {
 
 type pending struct {
 	info    oauth.AuthRequestData
+	flow    Flow
 	expires time.Time
 }
 
@@ -358,7 +482,7 @@ func (m *memStore) SaveSession(_ context.Context, s oauth.ClientSessionData) err
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.sessions) >= maxPending {
-		return errors.New("too many OAuth sessions pending revocation")
+		return errors.New("too many sign-ins being finished")
 	}
 	m.sessions[sessKey(s.AccountDID, s.SessionID)] = s
 	return nil
@@ -402,6 +526,24 @@ func (m *memStore) SaveAuthRequestInfo(_ context.Context, info oauth.AuthRequest
 	return nil
 }
 
+func (m *memStore) setFlow(state string, f Flow) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.requests[state]
+	p.flow = f
+	m.requests[state] = p
+}
+
+func (m *memStore) flow(state string) (did string, f Flow) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.requests[state]
+	if !ok || p.info.AccountDID == nil {
+		return "", Flow{}
+	}
+	return p.info.AccountDID.String(), p.flow
+}
+
 func (m *memStore) DeleteAuthRequestInfo(_ context.Context, state string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -409,18 +551,24 @@ func (m *memStore) DeleteAuthRequestInfo(_ context.Context, state string) error 
 	return nil
 }
 
-// limitTransport caps every response body at 1 MiB: indigo decodes
+// limitTransport caps every response body: indigo decodes
 // metadata and token responses without a limit.
-type limitTransport struct{ rt http.RoundTripper }
+type limitTransport struct {
+	rt  http.RoundTripper
+	max int64
+}
 
-const maxOAuthBody = 1 << 20
+const (
+	maxOAuthBody = 1 << 20
+	maxDataBody  = 24 << 20
+)
 
 func (t limitTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := t.rt.RoundTrip(r)
 	if err != nil {
 		return nil, err
 	}
-	resp.Body = &limitedBody{rc: resp.Body, n: maxOAuthBody}
+	resp.Body = &limitedBody{rc: resp.Body, n: t.max}
 	return resp, nil
 }
 
@@ -447,7 +595,3 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 }
 
 func (b *limitedBody) Close() error { return b.rc.Close() }
-
-// LimitTransport wraps rt with the same 1 MiB response cap; for tests that
-// supply their own client.
-func LimitTransport(rt http.RoundTripper) http.RoundTripper { return limitTransport{rt} }

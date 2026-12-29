@@ -11,28 +11,29 @@ import (
 )
 
 type state struct {
-	User     store.User   `json:"user"`
-	Today    store.Date   `json:"today"`
-	Todos    []store.Todo `json:"todos"`
-	Counts   store.Counts `json:"counts"`
-	Projects []string     `json:"projects"`
+	User     store.User    `json:"user"`
+	Storage  store.Storage `json:"storage"`
+	Today    store.Date    `json:"today"`
+	Todos    []store.Todo  `json:"todos"`
+	Counts   store.Counts  `json:"counts"`
+	Projects []string      `json:"projects"`
 }
 
 func (s *server) getState(r *http.Request, c caller) (any, error) {
-	st := state{User: c.User, Today: s.Store.Today(c.User)}
+	st := state{User: c.User, Storage: c.storage, Today: s.Store.Today(c.User)}
 	var err error
-	if st.Todos, err = s.Store.OnToday(r.Context(), c.User); err != nil {
+	if st.Todos, err = c.todos.OnToday(r.Context(), c.User); err != nil {
 		return nil, err
 	}
-	if st.Counts, err = s.Store.Counts(r.Context(), c.User); err != nil {
+	if st.Counts, err = c.todos.Counts(r.Context(), c.User); err != nil {
 		return nil, err
 	}
-	st.Projects, err = s.Store.Projects(r.Context(), c.User)
+	st.Projects, err = c.todos.Projects(r.Context(), c.User)
 	return st, err
 }
 
 func (s *server) getInbox(r *http.Request, c caller) (any, error) {
-	ts, err := s.Store.InInbox(r.Context(), c.User)
+	ts, err := c.todos.InInbox(r.Context(), c.User)
 	return map[string]any{"todos": ts}, err
 }
 
@@ -41,7 +42,7 @@ func (s *server) getPast(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		n = 14
 	}
-	days, err := s.Store.Past(r.Context(), c.User, store.Date(r.URL.Query().Get("before")), n)
+	days, err := c.todos.Past(r.Context(), c.User, store.Date(r.URL.Query().Get("before")), n)
 	return map[string]any{"days": days}, err
 }
 
@@ -52,7 +53,7 @@ func (s *server) putOrder(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nil, s.Store.Reorder(r.Context(), c.User, in.IDs)
+	return nil, c.todos.Reorder(r.Context(), c.User, in.IDs)
 }
 
 func (s *server) postTodo(r *http.Request, c caller) (any, error) {
@@ -61,7 +62,7 @@ func (s *server) postTodo(r *http.Request, c caller) (any, error) {
 		return nil, err
 	}
 	in.AddedBy = c.Agent
-	t, added, err := s.Store.Add(r.Context(), c.User, in)
+	t, added, err := c.todos.Add(r.Context(), c.User, in)
 	return map[string]any{"todo": t, "added": added}, err
 }
 
@@ -74,7 +75,7 @@ func (s *server) patchTodo(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.Store.Update(r.Context(), c.User, id, p)
+	return c.todos.Update(r.Context(), c.User, id, p)
 }
 
 func (s *server) deleteTodo(r *http.Request, c caller) (any, error) {
@@ -82,7 +83,7 @@ func (s *server) deleteTodo(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nil, s.Store.Delete(r.Context(), c.User, id)
+	return nil, c.todos.Delete(r.Context(), c.User, id)
 }
 
 func (s *server) restoreTodo(r *http.Request, c caller) (any, error) {
@@ -90,7 +91,7 @@ func (s *server) restoreTodo(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.Store.Restore(r.Context(), c.User, id)
+	return c.todos.Restore(r.Context(), c.User, id)
 }
 
 func (s *server) postSubitem(r *http.Request, c caller) (any, error) {
@@ -104,7 +105,7 @@ func (s *server) postSubitem(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.Store.AddSubitem(r.Context(), c.User, id, in.Title)
+	return c.todos.AddSubitem(r.Context(), c.User, id, in.Title)
 }
 
 func (s *server) patchSubitem(r *http.Request, c caller) (any, error) {
@@ -116,7 +117,7 @@ func (s *server) patchSubitem(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.Store.UpdateSubitem(r.Context(), c.User, id, p)
+	return c.todos.UpdateSubitem(r.Context(), c.User, id, p)
 }
 
 func (s *server) deleteSubitem(r *http.Request, c caller) (any, error) {
@@ -124,7 +125,7 @@ func (s *server) deleteSubitem(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.Store.DeleteSubitem(r.Context(), c.User, id)
+	return c.todos.DeleteSubitem(r.Context(), c.User, id)
 }
 
 // Tokens are managed in the browser only: an agent must not be able to mint

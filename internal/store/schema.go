@@ -67,6 +67,26 @@ CREATE TABLE subitems (
 	done     boolean NOT NULL DEFAULT false
 );
 CREATE INDEX subitems_todo ON subitems (todo_id, position);
+`, `
+-- Where a user's todos are: in a space on their own PDS, or in this database.
+-- Accounts from before there was a choice have theirs here.
+ALTER TABLE users ADD COLUMN storage text NOT NULL DEFAULT 'server' CHECK (storage IN ('atproto', 'server'));
+ALTER TABLE users ALTER COLUMN storage SET DEFAULT 'atproto';
+-- Set while the space may hold records of todos that have moved here.
+ALTER TABLE users ADD COLUMN stale_space boolean NOT NULL DEFAULT false;
+
+-- What this server needs to reach a user's space while they are away, for
+-- their agents. One per user, only for those whose todos are in a space.
+CREATE TABLE oauth_sessions (
+	did  text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+	data jsonb NOT NULL
+);
+
+-- Keys the server made for itself.
+CREATE TABLE server_keys (
+	name   text PRIMARY KEY,
+	secret text NOT NULL
+);
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

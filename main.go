@@ -14,8 +14,12 @@ import (
 	"time"
 	_ "time/tzdata" // the image has no zoneinfo
 
+	"github.com/bluesky-social/indigo/atproto/atcrypto"
+
 	"github.com/deep-in-apeirophobia/todoer/internal/auth"
+	"github.com/deep-in-apeirophobia/todoer/internal/backend"
 	"github.com/deep-in-apeirophobia/todoer/internal/server"
+	"github.com/deep-in-apeirophobia/todoer/internal/space"
 	"github.com/deep-in-apeirophobia/todoer/internal/store"
 	"github.com/deep-in-apeirophobia/todoer/web"
 )
@@ -40,10 +44,6 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	login, err := auth.NewLogin(auth.LoginConfig{PublicURL: public, Allowed: allowed, Logger: log})
-	if err != nil {
-		return err
-	}
 	dev := os.Getenv("DEV_LOGIN_DID")
 	if dev != "" && !loopback {
 		return errors.New("DEV_LOGIN_DID skips the sign-in, so it works only with a PUBLIC_URL on 127.0.0.1")
@@ -54,13 +54,22 @@ func run(log *slog.Logger) error {
 	}
 	defer st.Close()
 
+	key, err := clientKey(ctx, st)
+	if err != nil {
+		return err
+	}
+	login, err := auth.NewLogin(auth.LoginConfig{PublicURL: public, Allowed: allowed, SpaceScope: space.Scope, Key: key, Logger: log})
+	if err != nil {
+		return err
+	}
+
 	addr := os.Getenv("ADDR")
 	if addr == "" {
 		addr = ":8080"
 	}
 	srv := &http.Server{
 		Addr: addr,
-		Handler: server.New(server.Config{Store: st, Login: login, Allowed: allowed, PublicURL: public,
+		Handler: server.New(server.Config{Store: st, Backend: backend.New(st, login, log), Login: login, Allowed: allowed, PublicURL: public,
 			DevDID: dev, Files: web.Files, Log: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -82,4 +91,23 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+// clientKey is what this server signs its OAuth requests with. It is made on
+// the first start and kept in the database: losing it only means that users
+// with a space sign in again.
+func clientKey(ctx context.Context, st *store.Store) (atcrypto.PrivateKey, error) {
+	fresh, err := atcrypto.GeneratePrivateKeyP256()
+	if err != nil {
+		return nil, err
+	}
+	secret, err := st.Key(ctx, "oauth-client", fresh.Multibase())
+	if err != nil {
+		return nil, err
+	}
+	key, err := atcrypto.ParsePrivateMultibase(secret)
+	if err != nil {
+		return nil, errors.New("the stored OAuth client key is damaged")
+	}
+	return key, nil
 }

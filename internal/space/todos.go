@@ -1,0 +1,351 @@
+package space
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"time"
+
+	"github.com/deep-in-apeirophobia/todoer/internal/store"
+)
+
+// The rules here are those of internal/store/todos.go. The server's tests run
+// against both.
+
+func cmpID(a, b store.Record) int { return cmp.Compare(a.ID, b.ID) }
+
+func byPosition(a, b store.Record) int {
+	return cmp.Or(cmp.Compare(a.Position, b.Position), cmpID(a, b))
+}
+
+// on returns the todos of a day (empty: the inbox), in order.
+func (b *book) on(day store.Date) (ts []store.Record) {
+	for _, t := range b.todos {
+		if t.DeletedAt == nil && t.Day == day {
+			ts = append(ts, t)
+		}
+	}
+	slices.SortFunc(ts, byPosition)
+	return ts
+}
+
+func plain(rs []store.Record) []store.Todo {
+	ts := make([]store.Todo, 0, len(rs))
+	for _, r := range rs {
+		ts = append(ts, r.Todo)
+	}
+	return ts
+}
+
+func (b *book) one(id int64) (store.Record, error) {
+	t, ok := b.todos[id]
+	if !ok || t.DeletedAt != nil {
+		return store.Record{}, store.ErrNotFound
+	}
+	// Changes must not reach the copy before the PDS has them.
+	t.Subitems = slices.Clone(t.Subitems)
+	return t, nil
+}
+
+func (b *book) withSubitem(id int64) (store.Record, int, error) {
+	for _, t := range b.todos {
+		if t.DeletedAt != nil {
+			continue
+		}
+		if i := slices.IndexFunc(t.Subitems, func(s store.Subitem) bool { return s.ID == id }); i >= 0 {
+			t.Subitems = slices.Clone(t.Subitems)
+			return t, i, nil
+		}
+	}
+	return store.Record{}, 0, store.ErrNotFound
+}
+
+// nextID is a number no todo or subitem has. Numbers grow with time and stay
+// well within what JSON readers can represent.
+func (b *book) nextID(now time.Time) int64 {
+	id := now.UnixMilli()
+	for _, t := range b.todos {
+		id = max(id, t.ID+1)
+		for _, s := range t.Subitems {
+			id = max(id, s.ID+1)
+		}
+	}
+	return id
+}
+
+func (b *book) nextPosition(day store.Date) int64 {
+	p := int64(0)
+	for _, t := range b.todos {
+		if t.Day == day {
+			p = max(p, t.Position)
+		}
+	}
+	return p + 1
+}
+
+func (s *Space) OnToday(ctx context.Context, u store.User) (ts []store.Todo, err error) {
+	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
+		ts = plain(b.on(u.TodayAt(s.now())))
+		return nil
+	})
+	return ts, err
+}
+
+func (s *Space) InInbox(ctx context.Context, u store.User) (ts []store.Todo, err error) {
+	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
+		in := b.on("")
+		slices.SortFunc(in, func(x, y store.Record) int { return cmpID(y, x) })
+		ts = plain(in)
+		return nil
+	})
+	return ts, err
+}
+
+// daysBefore lists the days that have todos, newest first.
+func (b *book) daysBefore(day store.Date) (days []store.Date) {
+	seen := map[store.Date]bool{}
+	for _, t := range b.todos {
+		if t.DeletedAt == nil && t.Day != "" && t.Day < day && !seen[t.Day] {
+			seen[t.Day] = true
+			days = append(days, t.Day)
+		}
+	}
+	slices.SortFunc(days, func(x, y store.Date) int { return cmp.Compare(y, x) })
+	return days
+}
+
+func (s *Space) Past(ctx context.Context, u store.User, before store.Date, n int) (days []store.Day, err error) {
+	if err := before.Check("before"); err != nil {
+		return nil, err
+	}
+	if today := u.TodayAt(s.now()); before == "" || before > today {
+		before = today
+	}
+	n = min(max(n, 1), store.MaxPastDays)
+	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
+		days = []store.Day{}
+		for _, d := range b.daysBefore(before) {
+			if len(days) == n {
+				break
+			}
+			days = append(days, store.Day{Day: d, Todos: plain(b.on(d))})
+		}
+		return nil
+	})
+	return days, err
+}
+
+func (s *Space) Counts(ctx context.Context, u store.User) (c store.Counts, err error) {
+	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
+		c.Inbox = len(b.on(""))
+		if days := b.daysBefore(u.TodayAt(s.now())); len(days) > 0 {
+			for _, t := range b.on(days[0]) {
+				if !t.Done {
+					c.Leftover++
+				}
+			}
+		}
+		return nil
+	})
+	return c, err
+}
+
+func (s *Space) Projects(ctx context.Context, u store.User) (names []string, err error) {
+	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
+		last := map[string]int64{}
+		for _, t := range b.todos {
+			if t.DeletedAt == nil && t.Project != "" {
+				last[t.Project] = max(last[t.Project], t.ID)
+			}
+		}
+		names = []string{}
+		for p := range last {
+			names = append(names, p)
+		}
+		slices.SortFunc(names, func(x, y string) int { return cmp.Compare(last[y], last[x]) })
+		names = names[:min(len(names), 100)]
+		return nil
+	})
+	return names, err
+}
+
+func (s *Space) Add(ctx context.Context, u store.User, n store.NewTodo) (t store.Todo, added bool, err error) {
+	if err := n.Clean(); err != nil {
+		return t, false, err
+	}
+	err = s.use(ctx, u.DID, func(ctx context.Context, b *book) error {
+		if n.SourceRef != "" {
+			for _, old := range b.todos {
+				if old.Source == n.Source && old.SourceRef == n.SourceRef {
+					t = store.Todo{Title: n.Title, Subitems: []store.Subitem{}}
+					if old.DeletedAt == nil {
+						t = old.Todo
+					}
+					return nil
+				}
+			}
+		}
+		now := *utc(new(s.now()))
+		id := b.nextID(now)
+		r := store.Record{Todo: store.Todo{ID: id, Title: n.Title, Notes: n.Notes, Urgent: n.Urgent, Deadline: n.Deadline,
+			Project: n.Project, Source: n.Source, SourceURL: n.SourceURL, AddedBy: n.AddedBy, CreatedAt: now,
+			Subitems: []store.Subitem{}}, SourceRef: n.SourceRef}
+		if n.List == store.Today {
+			r.Day = u.TodayAt(now)
+		}
+		r.Position = b.nextPosition(r.Day)
+		for i, title := range n.Subitems {
+			r.Subitems = append(r.Subitems, store.Subitem{ID: id + 1 + int64(i), Title: title})
+		}
+		t, added = r.Todo, true
+		return s.save(ctx, b, u.DID, []store.Record{r}, nil)
+	})
+	return t, added, err
+}
+
+// edit changes one todo that fn returns, and saves it.
+func (s *Space) edit(ctx context.Context, u store.User, fn func(b *book) (store.Record, error)) (t store.Todo, err error) {
+	err = s.use(ctx, u.DID, func(ctx context.Context, b *book) error {
+		r, err := fn(b)
+		if err != nil {
+			return err
+		}
+		t = r.Todo
+		if same(b.todos[r.ID], r) {
+			return nil
+		}
+		return s.save(ctx, b, u.DID, []store.Record{r}, nil)
+	})
+	return t, err
+}
+
+func (s *Space) Update(ctx context.Context, u store.User, id int64, p store.Patch) (store.Todo, error) {
+	if err := p.Clean(); err != nil {
+		return store.Todo{}, err
+	}
+	return s.edit(ctx, u, func(b *book) (store.Record, error) {
+		t, err := b.one(id)
+		if err != nil {
+			return t, err
+		}
+		now := *utc(new(s.now()))
+		day := t.Day
+		switch {
+		case p.List != nil && *p.List == store.Inbox:
+			day = ""
+		case p.List != nil, p.Done != nil && *p.Done && t.Day == "":
+			day = u.TodayAt(now)
+		}
+		if day != t.Day {
+			t.Day, t.Position = day, b.nextPosition(day)
+		}
+		set(&t.Title, p.Title)
+		set(&t.Notes, p.Notes)
+		set(&t.Urgent, p.Urgent)
+		set(&t.Project, p.Project)
+		set(&t.SourceURL, p.SourceURL)
+		set(&t.Deadline, p.Deadline)
+		if p.Done != nil && *p.Done != t.Done {
+			t.Done, t.DoneAt = *p.Done, nil
+			if t.Done {
+				t.DoneAt = &now
+			}
+		}
+		return t, nil
+	})
+}
+
+func set[T any](field, value *T) {
+	if value != nil {
+		*field = *value
+	}
+}
+
+func (s *Space) Delete(ctx context.Context, u store.User, id int64) error {
+	_, err := s.edit(ctx, u, func(b *book) (store.Record, error) {
+		t, err := b.one(id)
+		t.DeletedAt = utc(new(s.now()))
+		return t, err
+	})
+	return err
+}
+
+func (s *Space) Restore(ctx context.Context, u store.User, id int64) (store.Todo, error) {
+	return s.edit(ctx, u, func(b *book) (store.Record, error) {
+		t, ok := b.todos[id]
+		if !ok {
+			return t, store.ErrNotFound
+		}
+		t.DeletedAt = nil
+		return t, nil
+	})
+}
+
+func (s *Space) Reorder(ctx context.Context, u store.User, ids []int64) error {
+	return s.use(ctx, u.DID, func(ctx context.Context, b *book) error {
+		list := b.on(u.TodayAt(s.now()))
+		rank := func(t store.Record) int {
+			if i := slices.Index(ids, t.ID); i >= 0 {
+				return i
+			}
+			return len(ids)
+		}
+		slices.SortStableFunc(list, func(x, y store.Record) int { return cmp.Compare(rank(x), rank(y)) })
+		var changed []store.Record
+		for i, t := range list {
+			if p := int64(i + 1); t.Position != p {
+				t.Position = p
+				changed = append(changed, t)
+			}
+		}
+		return s.save(ctx, b, u.DID, changed, nil)
+	})
+}
+
+func (s *Space) AddSubitem(ctx context.Context, u store.User, todo int64, title string) (store.Todo, error) {
+	title, err := store.CleanTitle(title)
+	if err != nil {
+		return store.Todo{}, err
+	}
+	return s.edit(ctx, u, func(b *book) (store.Record, error) {
+		t, err := b.one(todo)
+		if err != nil {
+			return t, err
+		}
+		if len(t.Subitems) >= store.MaxSubitems {
+			return t, store.ErrTooManySubitems
+		}
+		t.Subitems = append(t.Subitems, store.Subitem{ID: b.nextID(s.now()), Title: title})
+		return t, nil
+	})
+}
+
+func (s *Space) UpdateSubitem(ctx context.Context, u store.User, id int64, p store.SubPatch) (store.Todo, error) {
+	if p.Title != nil {
+		title, err := store.CleanTitle(*p.Title)
+		if err != nil {
+			return store.Todo{}, err
+		}
+		p.Title = &title
+	}
+	return s.edit(ctx, u, func(b *book) (store.Record, error) {
+		t, i, err := b.withSubitem(id)
+		if err != nil {
+			return t, err
+		}
+		set(&t.Subitems[i].Title, p.Title)
+		set(&t.Subitems[i].Done, p.Done)
+		return t, nil
+	})
+}
+
+func (s *Space) DeleteSubitem(ctx context.Context, u store.User, id int64) (store.Todo, error) {
+	return s.edit(ctx, u, func(b *book) (store.Record, error) {
+		t, i, err := b.withSubitem(id)
+		if err != nil {
+			return t, err
+		}
+		t.Subitems = slices.Delete(t.Subitems, i, i+1)
+		return t, nil
+	})
+}

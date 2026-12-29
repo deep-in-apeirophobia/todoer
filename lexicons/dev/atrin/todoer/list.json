@@ -1,0 +1,13 @@
+{
+  "lexicon": 1,
+  "id": "dev.atrin.todoer.list",
+  "defs": {
+    "main": {
+      "type": "space",
+      "description": "One account's todos: today, the inbox and every finished day. Its policy is com.atproto.personalspace.policy.",
+      "key": "literal:self",
+      "title": "Todos",
+      "collections": ["dev.atrin.todoer.todo"]
+    }
+  }
+}
