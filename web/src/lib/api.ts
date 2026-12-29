@@ -1,0 +1,146 @@
+// The server's JSON API (internal/server/api.go). Every date is a calendar
+// day, "YYYY-MM-DD", or "" for none.
+
+export interface Subitem {
+	id: number;
+	title: string;
+	done: boolean;
+}
+
+export interface Todo {
+	id: number;
+	/** The day it is on; "" while it is in the inbox. */
+	day: string;
+	title: string;
+	notes: string;
+	urgent: boolean;
+	done: boolean;
+	done_at: string | null;
+	deadline: string;
+	project: string;
+	/** Channel it came from (email, slack, telegram, asana, ...); "" if typed in. */
+	source: string;
+	source_url: string;
+	/** Name of the agent that added it; "" if the user did. */
+	added_by: string;
+	created_at: string;
+	subitems: Subitem[];
+}
+
+export interface State {
+	user: { did: string; handle: string; tz: string };
+	today: string;
+	/** Today's list, in the user's order. */
+	todos: Todo[];
+	counts: {
+		inbox: number;
+		/** Todos still open on the last day that had any. */
+		leftover: number;
+	};
+	/** Project names in use, most recent first. */
+	projects: string[];
+}
+
+export interface Day {
+	day: string;
+	todos: Todo[];
+}
+
+export interface Token {
+	id: number;
+	name: string;
+	created_at: string;
+	last_used_at: string | null;
+	/** Only in the answer to createToken. It cannot be shown again. */
+	secret?: string;
+}
+
+export type List = "today" | "inbox";
+
+export interface NewTodo {
+	title: string;
+	list: List;
+	notes?: string;
+	urgent?: boolean;
+	deadline?: string;
+	project?: string;
+	subitems?: string[];
+}
+
+/** Only the fields sent change. "" clears a deadline, project or notes. */
+export interface Patch {
+	title?: string;
+	list?: List;
+	notes?: string;
+	urgent?: boolean;
+	done?: boolean;
+	deadline?: string;
+	project?: string;
+}
+
+export class ApiError extends Error {
+	constructor(
+		public status: number,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+	const res = await fetch("/api" + path, {
+		method,
+		headers: {
+			// Days begin and end where the user is.
+			"X-Timezone": Intl.DateTimeFormat().resolvedOptions().timeZone,
+			...(body === undefined ? {} : { "Content-Type": "application/json" }),
+		},
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+	if (!res.ok) {
+		const { error } = await res.json().catch(() => ({ error: res.statusText }));
+		throw new ApiError(res.status, error);
+	}
+	return res.status === 204 ? (undefined as T) : res.json();
+}
+
+/** Signing in and out are plain form posts, because the server redirects:
+ *  POST /auth/login (field "handle", when needsHandle says so) and
+ *  POST /auth/logout. A failed sign-in lands on /login?error=
+ *  busy | handle | not_allowed | expired | failed. */
+export const api = {
+	needsHandle: () => call<{ needs_handle: boolean }>("GET", "/login").then((r) => r.needs_handle),
+	state: () => call<State>("GET", "/state"),
+	/** Newest first. */
+	inbox: () => call<{ todos: Todo[] }>("GET", "/inbox").then((r) => r.todos),
+	/** Finished days, newest first. Pass the oldest day shown to get older ones. */
+	past: (before = "", days = 14) =>
+		call<{ days: Day[] }>("GET", `/past?days=${days}&before=${before}`).then((r) => r.days),
+
+	add: (todo: NewTodo) => call<{ todo: Todo }>("POST", "/todos", todo).then((r) => r.todo),
+	/** list: "today" also brings a todo back from a past day. Finishing an
+	 *  inbox todo files it under today. */
+	update: (id: number, patch: Patch) => call<Todo>("PATCH", `/todos/${id}`, patch),
+	/** Can be undone with restore. */
+	remove: (id: number) => call<void>("DELETE", `/todos/${id}`),
+	restore: (id: number) => call<Todo>("POST", `/todos/${id}/restore`),
+	/** Order of today's list, most important first. */
+	reorder: (ids: number[]) => call<void>("PUT", "/today/order", { ids }),
+
+	addSubitem: (todo: number, title: string) => call<Todo>("POST", `/todos/${todo}/subitems`, { title }),
+	updateSubitem: (id: number, patch: { title?: string; done?: boolean }) =>
+		call<Todo>("PATCH", `/subitems/${id}`, patch),
+	removeSubitem: (id: number) => call<Todo>("DELETE", `/subitems/${id}`),
+
+	tokens: () => call<{ tokens: Token[]; mcp_url: string }>("GET", "/tokens"),
+	createToken: (name: string) => call<Token>("POST", "/tokens", { name }),
+	removeToken: (id: number) => call<void>("DELETE", `/tokens/${id}`),
+};
+
+/** Calls back whenever anything changed, here or through an agent. It also
+ *  fires for this page's own writes. Returns a function that stops it. */
+export function onChange(fn: () => void): () => void {
+	const events = new EventSource("/api/events");
+	events.addEventListener("changed", fn);
+	return () => events.close();
+}

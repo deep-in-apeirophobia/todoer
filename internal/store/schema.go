@@ -1,0 +1,94 @@
+package store
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// migrations run in order, each once. Append; never edit one that shipped.
+var migrations = []string{`
+CREATE TABLE users (
+	did        text PRIMARY KEY,
+	handle     text NOT NULL DEFAULT '',
+	tz         text NOT NULL DEFAULT 'UTC',
+	created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Only hashes of session and agent tokens are stored.
+CREATE TABLE sessions (
+	hash       bytea PRIMARY KEY,
+	did        text NOT NULL REFERENCES users ON DELETE CASCADE,
+	expires_at timestamptz NOT NULL
+);
+
+CREATE TABLE tokens (
+	id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	did          text NOT NULL REFERENCES users ON DELETE CASCADE,
+	name         text NOT NULL,
+	hash         bytea NOT NULL UNIQUE,
+	created_at   timestamptz NOT NULL DEFAULT now(),
+	last_used_at timestamptz
+);
+CREATE INDEX tokens_did ON tokens (did);
+
+-- A todo with a day is (or was) on that day's list. Without one it is in the
+-- inbox. So "today" becomes "the past" when the date changes, with no job
+-- that could fail to run.
+CREATE TABLE todos (
+	id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	did        text NOT NULL REFERENCES users ON DELETE CASCADE,
+	day        date,
+	position   bigint NOT NULL DEFAULT 0,
+	title      text NOT NULL,
+	notes      text NOT NULL DEFAULT '',
+	urgent     boolean NOT NULL DEFAULT false,
+	deadline   date,
+	project    text NOT NULL DEFAULT '',
+	source     text NOT NULL DEFAULT '',
+	source_ref text NOT NULL DEFAULT '',
+	source_url text NOT NULL DEFAULT '',
+	added_by   text NOT NULL DEFAULT '',
+	done_at    timestamptz,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	deleted_at timestamptz
+);
+CREATE INDEX todos_list ON todos (did, day, position) WHERE deleted_at IS NULL;
+-- Covers deleted rows too: a message that was dismissed stays dismissed when
+-- an agent reads the same mailbox again.
+CREATE UNIQUE INDEX todos_source ON todos (did, source, source_ref) WHERE source_ref <> '';
+
+CREATE TABLE subitems (
+	id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	todo_id  bigint NOT NULL REFERENCES todos ON DELETE CASCADE,
+	position bigint NOT NULL DEFAULT 0,
+	title    text NOT NULL,
+	done     boolean NOT NULL DEFAULT false
+);
+CREATE INDEX subitems_todo ON subitems (todo_id, position);
+`}
+
+func (s *Store) migrate(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7363001)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_version (version int NOT NULL)`); err != nil {
+			return err
+		}
+		var have int
+		if err := tx.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM schema_version`).Scan(&have); err != nil {
+			return err
+		}
+		for v := have; v < len(migrations); v++ {
+			if _, err := tx.Exec(ctx, migrations[v]); err != nil {
+				return fmt.Errorf("migration %d: %w", v+1, err)
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO schema_version VALUES ($1)`, v+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
