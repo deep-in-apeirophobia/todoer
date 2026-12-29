@@ -21,7 +21,7 @@ You choose in the settings, and can change your mind. A move takes everything al
 
 A space is access control, not encryption. The people who run your PDS could read it, and so could whoever runs todoer. Spaces are also new: they have been in public beta since December 2026.
 
-[`lexicons/`](lexicons/dev/atrin/todoer) describes the records, for other apps you let in.
+[`lexicons/`](lexicons/dev/atrin/todoer) describes the records, for other apps you let in. They are published in the account that owns the `dev.atrin.todoer` names, which is how Bluesky's permission page knows to say "Todos". After changing one, publish it again with [`scripts/publish-lexicons.mjs`](scripts/publish-lexicons.mjs).
 
 ## Connect an agent
 
