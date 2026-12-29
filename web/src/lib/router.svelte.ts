@@ -1,5 +1,10 @@
 // A router small enough to read: the path is state, links are plain <a href>.
 
+/** Pages that are now part of another one. Links to them still work. */
+const now: Record<string, string> = { "/agents": "/settings#agents" };
+
+if (now[location.pathname]) history.replaceState(null, "", now[location.pathname]);
+
 export const router = $state({
 	path: location.pathname,
 	/** 1 when going deeper, -1 when coming back to today. Pages slide by it. */
@@ -11,9 +16,12 @@ function set(path: string) {
 	router.path = path;
 }
 
-export function go(path: string, replace = false) {
+/** The path may carry a query or a hash; the page it opens reads them. */
+export function go(to: string, replace = false) {
+	to = now[to] ?? to;
+	const path = new URL(to, location.origin).pathname;
 	if (path === router.path) return;
-	history[replace ? "replaceState" : "pushState"](null, "", path);
+	history[replace ? "replaceState" : "pushState"](null, "", to);
 	set(path);
 	window.scrollTo(0, 0);
 }
@@ -26,5 +34,5 @@ document.addEventListener("click", (e) => {
 	const a = (e.target as Element).closest?.("a");
 	if (!a || a.target || a.origin !== location.origin || a.hasAttribute("download")) return;
 	e.preventDefault();
-	go(a.pathname);
+	go(a.pathname + a.hash);
 });

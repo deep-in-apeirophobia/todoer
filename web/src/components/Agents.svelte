@@ -1,13 +1,13 @@
 <script lang="ts">
-	// Tokens for the agents that add todos.
-	import { onMount } from "svelte";
+	// The part of the settings page about agents: tokens for the ones that
+	// add todos, and the address they connect to.
+	import { onMount, tick } from "svelte";
 	import { flip } from "svelte/animate";
-	import Mark from "../components/Mark.svelte";
-	import Stroke from "../components/Stroke.svelte";
+	import Stroke from "./Stroke.svelte";
 	import { api, type Token } from "../lib/api";
 	import { ago } from "../lib/dates";
 	import { arrive, leave, settle } from "../lib/motion";
-	import { app, say, signedOut } from "../lib/store.svelte";
+	import { app, say, signedOut, told } from "../lib/store.svelte";
 
 	let tokens = $state<Token[] | null>(null);
 	let url = $state("");
@@ -17,17 +17,30 @@
 	let made = $state<Token | null>(null);
 	let asking = $state<number | null>(null);
 	let copied = $state("");
+	/** Why the tokens could not be read, if they could not. */
+	let failed = $state("");
+	let heading: HTMLElement;
 
 	const today = $derived(app.state?.today ?? "");
 
-	onMount(async () => {
+	async function load() {
+		failed = "";
 		try {
 			const r = await api.tokens();
 			tokens = r.tokens;
 			url = r.mcp_url;
 		} catch (err) {
-			if (!signedOut(err)) say("Could not load the tokens.");
+			if (!signedOut(err)) failed = told(err) || "Could not load the tokens.";
 		}
+	}
+
+	onMount(async () => {
+		// A link to the page this once was lands on its part of this one,
+		// which is only tall enough to scroll to once it is filled in.
+		const linked = location.hash === "#agents";
+		await load();
+		await tick();
+		if (linked) heading?.scrollIntoView();
 	});
 
 	async function create(e: SubmitEvent) {
@@ -71,9 +84,15 @@
 	}
 </script>
 
-<a class="back quiet" href="/"><Mark name="back" size={18} />Today</a>
-<h1>Agents</h1>
+<h2 class="part" id="agents" bind:this={heading}>Agents<Stroke seed={12} /></h2>
 <p class="lede">An agent adds todos to your inbox. Give each one its own token.</p>
+
+{#if failed}
+	<p class="failed" role="alert">
+		{failed}
+		<button type="button" class="quiet again" onclick={load}>Try again</button>
+	</p>
+{/if}
 
 {#if tokens}
 	<div in:arrive>
@@ -118,7 +137,7 @@
 		</form>
 
 		{#if tokens.length}
-			<h2>Tokens<Stroke seed={2} /></h2>
+			<h3>Tokens<Stroke seed={2} /></h3>
 			<ul class="tokens">
 				{#each tokens as t (t.id)}
 					<li animate:flip={settle} in:arrive out:leave>
@@ -148,6 +167,17 @@
 	.lede {
 		margin: 0 0 22px;
 		color: var(--pencil);
+	}
+	.failed {
+		margin: 0;
+	}
+	.again {
+		margin-left: -2px;
+		color: var(--ink);
+		text-decoration: underline;
+		text-decoration-color: var(--rule);
+		text-decoration-thickness: 1.5px;
+		text-underline-offset: 3px;
 	}
 	.where {
 		margin: 0 0 20px;

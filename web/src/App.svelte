@@ -1,24 +1,40 @@
 <script lang="ts">
 	import { cubicOut } from "svelte/easing";
 	import Slip from "./components/Slip.svelte";
+	import Stroke from "./components/Stroke.svelte";
 	import { ms } from "./lib/motion";
 	import { router } from "./lib/router.svelte";
-	import { app, start } from "./lib/store.svelte";
-	import Agents from "./pages/Agents.svelte";
+	import { app, retry, start } from "./lib/store.svelte";
 	import Inbox from "./pages/Inbox.svelte";
 	import Login from "./pages/Login.svelte";
 	import Past from "./pages/Past.svelte";
+	import Settings from "./pages/Settings.svelte";
 	import Today from "./pages/Today.svelte";
 
 	const pages: Record<string, { page: typeof Today; title: string }> = {
 		"/": { page: Today, title: "Today" },
 		"/inbox": { page: Inbox, title: "Inbox" },
 		"/past": { page: Past, title: "Past days" },
-		"/agents": { page: Agents, title: "Agents" },
+		"/settings": { page: Settings, title: "Settings" },
 		"/login": { page: Login, title: "Sign in" },
 	};
 	const here = $derived(pages[router.path]);
 	const signedIn = $derived(router.path !== "/login");
+	// The last read failed, and this page has nothing to show without it or
+	// the server said why.
+	const stuck = $derived(
+		app.down &&
+			(!app.state ||
+				!!app.trouble ||
+				(router.path === "/inbox" && !app.inbox) ||
+				(router.path === "/past" && !app.past)),
+	);
+	let trying = $state(false);
+	async function again() {
+		trying = true;
+		await retry();
+		trying = false;
+	}
 
 	$effect(() => {
 		if (signedIn) start();
@@ -58,16 +74,24 @@
 					<p class="blank">There is nothing at this address. <a href="/">Back to today.</a></p>
 				{:else if !signedIn}
 					<Login />
-				{:else if app.state}
-					<here.page />
-				{:else if app.down}
-					<p class="blank" role="status">Cannot reach the server. Trying again.</p>
+				{:else}
+					{#if stuck}
+						<div class={["stuck", { alone: !app.state }]} role="alert">
+							<p>{app.trouble || "Cannot reach the server. Trying again."}</p>
+							<button type="button" class="primary" disabled={trying} onclick={again}>
+								Try again<Stroke kind="box" seed={9} />
+							</button>
+						</div>
+					{/if}
+					{#if app.state}
+						<here.page />
+					{/if}
 				{/if}
 			</main>
 			{#if signedIn && app.state}
 				<footer>
 					<span class="who">{app.state.user.handle}</span>
-					{#if router.path !== "/agents"}<a class="quiet" href="/agents">Agents</a>{/if}
+					{#if router.path !== "/settings"}<a class="quiet" href="/settings">Settings</a>{/if}
 					<form method="post" action="/auth/logout">
 						<button class="quiet">Sign out</button>
 					</form>
@@ -96,6 +120,28 @@
 	}
 	main {
 		flex: 1;
+	}
+	.stuck {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px 18px;
+		margin-bottom: 26px;
+	}
+	.stuck.alone {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 18px;
+		padding-top: min(18vh, 140px);
+	}
+	.stuck p {
+		flex: 1 1 16em;
+		max-width: 28em;
+		margin: 0;
+	}
+	.stuck.alone p {
+		flex: none;
 	}
 	footer {
 		display: flex;

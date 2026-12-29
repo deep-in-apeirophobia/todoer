@@ -17,8 +17,11 @@ export const app = $state({
 	past: null as Day[] | null,
 	/** There are no days older than the ones in past. */
 	pastEnd: false,
-	/** The server cannot be reached. */
+	/** The last read failed. It is tried again. */
 	down: false,
+	/** Why, when the server said it in words for the user (a 502: the user's
+	 *  Bluesky server, where the todos are, did not answer). */
+	trouble: "",
 	toast: null as Toast | null,
 	/** Key of the todo that is open, if one is. */
 	open: null as number | null,
@@ -106,7 +109,16 @@ async function refresh() {
 		]);
 		if (mine !== run) return;
 		if (before !== writes || pending || holds) return touch();
+		// The todos were moved elsewhere, here or in another tab, and have new
+		// IDs: nothing read before can be acted on.
+		if (app.state && app.state.storage !== state.storage) {
+			app.open = null;
+			app.inbox = null;
+			app.past = null;
+			app.pastEnd = false;
+		}
 		app.down = false;
+		app.trouble = "";
 		app.state = state;
 		if (inbox) app.inbox = inbox;
 		if (past) {
@@ -116,11 +128,26 @@ async function refresh() {
 			app.past = [...past, ...older];
 		}
 	} catch (err) {
-		if (signedOut(err)) return;
+		if (mine !== run || signedOut(err)) return;
 		app.down = true;
+		app.trouble = told(err);
 		stale = true;
-		settle(4000);
+		// A Bluesky server that is not answering is asked less often.
+		settle(app.trouble ? 30_000 : 4000);
 	}
+}
+
+/** What the server said went wrong, if it said it for the user to read. */
+export function told(err: unknown): string {
+	if (!(err instanceof ApiError) || err.status !== 502 || !err.message) return "";
+	return /[.!?]$/.test(err.message) ? err.message : err.message + ".";
+}
+
+/** Reads again now, when the user asks for it. */
+export function retry(): Promise<void> {
+	stale = true;
+	clearTimeout(timer);
+	return refresh();
 }
 
 /** Loads the next page of older days. */
@@ -133,7 +160,7 @@ export async function older() {
 		const have = new Set(app.past?.map((d) => d.day));
 		app.past = [...(app.past ?? []), ...days.filter((d) => !have.has(d.day))];
 	} catch (err) {
-		if (!signedOut(err)) say("Could not load older days.");
+		if (!signedOut(err)) say(told(err) || "Could not load older days.");
 	}
 }
 
@@ -142,7 +169,10 @@ export function signedOut(err: unknown): boolean {
 	if (!(err instanceof ApiError) || err.status !== 401) return false;
 	stop();
 	app.state = app.inbox = app.past = null;
-	go("/login", true);
+	app.open = null;
+	// The session may be fine while the user's Bluesky server has ended
+	// todoer's access to the space: the sign-in page says which.
+	go(err.reason === "sign_in_again" ? "/login?error=sign_in_again" : "/login", true);
 	return true;
 }
 
@@ -219,7 +249,7 @@ async function write<T>(call: () => Promise<T>, undo: () => void, sorry: string)
 	} catch (err) {
 		if (err instanceof Gone || signedOut(err)) return undefined;
 		undo();
-		say(sorry);
+		say(told(err) ? `${sorry} ${told(err)}` : sorry);
 		return undefined;
 	} finally {
 		pending--;

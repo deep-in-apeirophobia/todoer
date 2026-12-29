@@ -11,6 +11,9 @@
 		not_allowed: "This notebook belongs to someone else. That account cannot open it.",
 		expired: "That sign-in took too long, or was started in another browser. Try again.",
 		failed: "Signing in did not work. Check the handle and try again.",
+		denied: "You did not allow todoer on Bluesky, so you are not signed in. Sign in again and allow it.",
+		no_space: "Your Bluesky server gave todoer no access to your space, where your todos are. Sign in again and allow it.",
+		sign_in_again: "Your Bluesky server ended todoer's access to your todos. They are still there. Sign in again to open them.",
 	};
 	const code = new URLSearchParams(location.search).get("error");
 	const error = code ? (reasons[code] ?? reasons.failed) : "";
@@ -95,7 +98,5 @@
 	.error {
 		max-width: 26em;
 		margin: 26px 0 0;
-		color: var(--red);
-		font-weight: 500;
 	}
 </style>
