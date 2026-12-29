@@ -34,7 +34,9 @@ type Todos interface {
 	InInbox(ctx context.Context, u User) ([]Todo, error)
 	Past(ctx context.Context, u User, before Date, n int) ([]Day, error)
 	Counts(ctx context.Context, u User) (Counts, error)
-	Projects(ctx context.Context, u User) ([]string, error)
+	Projects(ctx context.Context, u User) ([]Project, error)
+	// Export returns everything there is, deleted todos included, oldest first.
+	Export(ctx context.Context, u User) ([]Record, error)
 	Add(ctx context.Context, u User, n NewTodo) (t Todo, added bool, err error)
 	Update(ctx context.Context, u User, id int64, p Patch) (Todo, error)
 	Delete(ctx context.Context, u User, id int64) error

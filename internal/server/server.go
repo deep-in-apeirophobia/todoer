@@ -74,6 +74,7 @@ func New(cfg Config) http.Handler {
 	lists("GET /api/state", s.getState)
 	lists("GET /api/inbox", s.getInbox)
 	lists("GET /api/past", s.getPast)
+	mux.HandleFunc("GET /api/export", s.export)
 	lists("PUT /api/today/order", s.putOrder)
 	lists("POST /api/todos", s.postTodo)
 	lists("PATCH /api/todos/{id}", s.patchTodo)

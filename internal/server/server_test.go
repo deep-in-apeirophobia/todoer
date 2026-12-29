@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -328,7 +329,7 @@ func todayAndHistory(t *testing.T, a *app) {
 	// Reordering names some, ignores strangers, and keeps the rest after.
 	c.call("PUT", "/api/today/order", m{"ids": []int64{z.ID, 9999, x.ID, z.ID}}, nil, 204)
 	st := c.state()
-	if titles(st.Todos) != "three,one,two" || st.Projects[0] != "home" {
+	if titles(st.Todos) != "three,one,two" || st.Projects[0].Name != "home" {
 		t.Fatalf("%s %v", titles(st.Todos), st.Projects)
 	}
 	if n := c.add(m{"title": "four", "list": "today"}); n.ID == 0 || titles(c.state().Todos) != "three,one,two,four" {
@@ -376,6 +377,82 @@ func todayAndHistory(t *testing.T, a *app) {
 	c.call("POST", fmt.Sprintf("/api/todos/%d/restore", x.ID), nil, &got, 200)
 	if titles(c.state().Todos) != "one" {
 		t.Fatal("not restored")
+	}
+}
+
+func TestProjectColors(t *testing.T) { onBoth(t, alice, projectColors) }
+
+func projectColors(t *testing.T, a *app) {
+	c := a.signedIn(alice)
+	first := c.add(m{"title": "x", "project": "p0"})
+	for i := 1; i < 10; i++ {
+		c.add(m{"title": "x", "project": fmt.Sprint("p", i)})
+	}
+	c.call("DELETE", fmt.Sprintf("/api/todos/%d", first.ID), nil, nil, 204)
+	c.add(m{"title": "x", "project": "p3"})
+	// p3 is the latest; p0 is gone, but has had its color.
+	want := "p3:3 p9:1 p8:0 p7:7 p6:6 p5:5 p4:4 p2:2 p1:1"
+	var got []string
+	for _, p := range c.state().Projects {
+		got = append(got, fmt.Sprintf("%s:%d", p.Name, p.Color))
+	}
+	if s := strings.Join(got, " "); s != want {
+		t.Fatalf("%s, want %s", s, want)
+	}
+}
+
+func TestExport(t *testing.T) { onBoth(t, alice, export) }
+
+func export(t *testing.T, a *app) {
+	c := a.signedIn(alice)
+	a.browser().call("GET", "/api/export?format=json", nil, nil, 401)
+	c.call("GET", "/api/export?format=xml", nil, nil, 400)
+	x := c.add(m{"title": `one, "two"`, "list": "today", "subitems": []string{"a", "b"}, "notes": "n\nکار", "deadline": "2026-12-31"})
+	c.call("PATCH", fmt.Sprintf("/api/subitems/%d", x.Subitems[0].ID), m{"done": true}, nil, 200)
+	gone := c.add(m{"title": "gone"})
+	c.call("DELETE", fmt.Sprintf("/api/todos/%d", gone.ID), nil, nil, 204)
+	a.now = a.now.Add(24 * time.Hour)
+	c.add(m{"title": "=HYPERLINK(1)", "source": "email", "source_ref": "7", "source_url": "https://mail.example/7", "subitems": []string{"-1"}})
+
+	get := func(format string) string {
+		t.Helper()
+		res, err := c.http.Get(a.srv.URL + "/api/export?format=" + format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if d := res.Header.Get("Content-Disposition"); d != `attachment; filename="todoer-2026-12-30.`+format+`"` {
+			t.Fatal(d)
+		}
+		b, _ := io.ReadAll(res.Body)
+		return string(b)
+	}
+	var j struct {
+		Account string
+		Todos   []struct {
+			List, Day, Title, Notes string
+			SourceRef               string `json:"source_ref"`
+			Subitems                []store.Subitem
+		}
+	}
+	if err := json.Unmarshal([]byte(get("json")), &j); err != nil {
+		t.Fatal(err)
+	}
+	if j.Account != alice || len(j.Todos) != 2 || j.Todos[0].List != "past" || j.Todos[0].Notes != "n\nکار" || !j.Todos[0].Subitems[0].Done ||
+		j.Todos[1].List != "inbox" || j.Todos[1].Title != "=HYPERLINK(1)" || j.Todos[1].SourceRef != "7" {
+		t.Fatalf("%+v", j)
+	}
+	file, bom := strings.CutPrefix(get("csv"), "\xef\xbb\xbf")
+	rows, err := csv.NewReader(strings.NewReader(file)).ReadAll()
+	if err != nil || !bom || len(rows) != 3 {
+		t.Fatalf("%v %v", err, rows)
+	}
+	if r := rows[1]; r[0] != "past" || r[1] != "2026-12-29" || r[2] != `one, "two"` || r[8] != "[x] a\n[ ] b" {
+		t.Fatalf("%q", r)
+	}
+	// A spreadsheet must not run what a stranger's email says.
+	if r := rows[2]; r[2] != "'=HYPERLINK(1)" {
+		t.Fatalf("%q", r)
 	}
 }
 

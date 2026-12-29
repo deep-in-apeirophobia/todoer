@@ -3,6 +3,7 @@ package space
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -176,23 +177,32 @@ func (s *Space) Counts(ctx context.Context, u store.User) (c store.Counts, err e
 	return c, err
 }
 
-func (s *Space) Projects(ctx context.Context, u store.User) (names []string, err error) {
+func (s *Space) Projects(ctx context.Context, u store.User) (ps []store.Project, err error) {
 	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
-		last := map[string]int64{}
+		first, last := map[string]int64{}, map[string]int64{}
 		for _, t := range b.todos {
-			if t.DeletedAt == nil && t.Project != "" {
+			if t.Project == "" {
+				continue
+			}
+			if id, seen := first[t.Project]; !seen || t.ID < id {
+				first[t.Project] = t.ID
+			}
+			if t.DeletedAt == nil {
 				last[t.Project] = max(last[t.Project], t.ID)
 			}
 		}
-		names = []string{}
-		for p := range last {
-			names = append(names, p)
+		names := slices.SortedFunc(maps.Keys(first), func(x, y string) int { return cmp.Compare(first[x], first[y]) })
+		ps = []store.Project{}
+		for i, name := range names {
+			if last[name] != 0 {
+				ps = append(ps, store.Project{Name: name, Color: i % store.Colors})
+			}
 		}
-		slices.SortFunc(names, func(x, y string) int { return cmp.Compare(last[y], last[x]) })
-		names = names[:min(len(names), 100)]
+		slices.SortFunc(ps, func(x, y store.Project) int { return cmp.Compare(last[y.Name], last[x.Name]) })
+		ps = ps[:min(len(ps), 100)]
 		return nil
 	})
-	return names, err
+	return ps, err
 }
 
 func (s *Space) Add(ctx context.Context, u store.User, n store.NewTodo) (t store.Todo, added bool, err error) {

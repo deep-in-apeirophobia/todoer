@@ -45,7 +45,13 @@ export interface State {
 		leftover: number;
 	};
 	/** Project names in use, most recent first. */
-	projects: string[];
+	projects: Project[];
+}
+
+export interface Project {
+	name: string;
+	/** 0 to 7. A project keeps its color, and the first eight all differ. */
+	color: number;
 }
 
 export interface Day {
@@ -155,6 +161,10 @@ export const api = {
 	createToken: (name: string) => call<Token>("POST", "/tokens", { name }),
 	removeToken: (id: number) => call<void>("DELETE", `/tokens/${id}`),
 };
+
+/** A file with every todo, past days included, for the user to keep. A plain
+ *  GET with the session cookie; on failure it answers with JSON like the rest. */
+export const exportUrl = (format: "json" | "csv") => `/api/export?format=${format}`;
 
 /** Calls back whenever anything changed, here or through an agent. It also
  *  fires for this page's own writes. Returns a function that stops it. */

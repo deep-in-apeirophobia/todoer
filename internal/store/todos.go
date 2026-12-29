@@ -92,6 +92,17 @@ type Day struct {
 	Todos []Todo `json:"todos"`
 }
 
+// Project is a name todos are grouped under. Colors are given out in the order
+// in which projects first appeared, deleted todos included, so a project keeps
+// its color, and the first few all differ.
+type Project struct {
+	Name  string `json:"name"`
+	Color int    `json:"color"` // 0 to Colors-1
+}
+
+// Colors is how many the page has.
+const Colors = 8
+
 // Counts is what the navigation shows.
 type Counts struct {
 	Inbox int `json:"inbox"`
@@ -196,11 +207,17 @@ func (s *Store) Counts(ctx context.Context, u User) (c Counts, err error) {
 	return c, err
 }
 
-// Projects lists the names in use, most recent first.
-func (s *Store) Projects(ctx context.Context, u User) ([]string, error) {
-	rows, _ := s.db.Query(ctx, `SELECT project FROM todos WHERE did = $1 AND project <> '' AND deleted_at IS NULL
-		GROUP BY project ORDER BY max(id) DESC LIMIT 100`, u.DID)
-	return pgx.AppendRows([]string{}, rows, pgx.RowTo[string])
+// Projects lists the projects in use, most recent first.
+func (s *Store) Projects(ctx context.Context, u User) ([]Project, error) {
+	rows, _ := s.db.Query(ctx, `SELECT project, color FROM (
+			SELECT project, (row_number() OVER (ORDER BY min(id)) - 1) % $2 AS color,
+				max(id) FILTER (WHERE deleted_at IS NULL) AS last
+			FROM todos WHERE did = $1 AND project <> '' GROUP BY project) p
+		WHERE last IS NOT NULL ORDER BY last DESC LIMIT 100`, u.DID, Colors)
+	return pgx.AppendRows([]Project{}, rows, func(r pgx.CollectableRow) (p Project, err error) {
+		err = r.Scan(&p.Name, &p.Color)
+		return p, err
+	})
 }
 
 // Add puts a todo at the end of a list. With a source_ref that this source

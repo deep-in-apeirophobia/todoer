@@ -11,12 +11,12 @@ import (
 )
 
 type state struct {
-	User     store.User    `json:"user"`
-	Storage  store.Storage `json:"storage"`
-	Today    store.Date    `json:"today"`
-	Todos    []store.Todo  `json:"todos"`
-	Counts   store.Counts  `json:"counts"`
-	Projects []string      `json:"projects"`
+	User     store.User      `json:"user"`
+	Storage  store.Storage   `json:"storage"`
+	Today    store.Date      `json:"today"`
+	Todos    []store.Todo    `json:"todos"`
+	Counts   store.Counts    `json:"counts"`
+	Projects []store.Project `json:"projects"`
 }
 
 func (s *server) getState(r *http.Request, c caller) (any, error) {

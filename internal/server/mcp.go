@@ -39,7 +39,11 @@ func (s *server) mcp() http.Handler {
 			if out.Todos, err = get(c.todos, ctx, c.User); err != nil {
 				return out, err
 			}
-			out.Projects, err = c.todos.Projects(ctx, c.User)
+			ps, err := c.todos.Projects(ctx, c.User)
+			out.Projects = []string{}
+			for _, p := range ps {
+				out.Projects = append(out.Projects, p.Name)
+			}
 			return out, err
 		}
 	}
