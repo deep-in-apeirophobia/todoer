@@ -149,8 +149,13 @@
 		list.querySelector<HTMLElement>(`li[data-key="${key}"] .grip`)?.focus();
 	}
 
+	// While a todo is open, the line for a new one gives way: it does not lie
+	// over the open todo, and does not catch what is typed.
+	const editing = $derived(todos.some((t) => keyOf(t.id) === app.open));
+
 	// Typing anywhere on the page writes a new todo.
 	function onkeydown(e: KeyboardEvent) {
+		if (editing) return;
 		if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1 || e.key === " ") return;
 		const at = document.activeElement;
 		if (at && at !== document.body && at.matches("input, textarea, select, button, a, [contenteditable]")) return;
@@ -201,7 +206,7 @@
 	{#each lines as line, i (line.key)}
 		<li
 			data-key={line.todo ? line.key : undefined}
-			class={{ new: !line.todo, carried: drag?.key === line.key }}
+			class={{ new: !line.todo, stays: !line.todo && !editing, carried: drag?.key === line.key }}
 			style:transform={line.todo ? shift(i) : undefined}
 			animate:flip={settle}
 			in:arrive
@@ -316,14 +321,16 @@
 		z-index: 2;
 	}
 	li.new {
+		padding-bottom: env(safe-area-inset-bottom);
+	}
+	li.stays {
 		position: sticky;
 		bottom: 0;
 		z-index: 1;
-		padding-bottom: env(safe-area-inset-bottom);
 		background: var(--paper);
 	}
 	/* The list fades under the line for a new todo when it is long. */
-	li.new::before {
+	li.stays::before {
 		content: "";
 		position: absolute;
 		inset: -18px 0 100% 0;

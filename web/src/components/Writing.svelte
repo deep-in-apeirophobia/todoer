@@ -20,8 +20,11 @@
 		/** A field for new things: Enter saves, empties it and stays. */
 		fresh?: boolean;
 		onsave?: (text: string) => void;
+		/** Enter in a field that is not fresh, once it is saved. Without it, Enter
+		 *  leaves the field. */
+		onenter?: (field: HTMLTextAreaElement) => void;
 		/** Backspace in an empty field. */
-		onempty?: () => void;
+		onempty?: (field: HTMLTextAreaElement) => void;
 		field?: HTMLTextAreaElement;
 	}
 	let {
@@ -35,6 +38,7 @@
 		multiline = false,
 		fresh = false,
 		onsave,
+		onenter,
 		onempty,
 		field = $bindable(),
 	}: Props = $props();
@@ -139,6 +143,7 @@
 		if (e.key === "Enter" && !multiline) {
 			e.preventDefault();
 			if (fresh) save();
+			else if (onenter && field) onenter(field);
 			else field?.blur();
 		} else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 			field?.blur();
@@ -146,9 +151,9 @@
 			if (draft !== (fresh ? "" : text)) e.preventDefault();
 			draft = fresh ? "" : text;
 			field?.blur();
-		} else if (e.key === "Backspace" && draft === "" && onempty) {
+		} else if (e.key === "Backspace" && draft === "" && onempty && field) {
 			e.preventDefault();
-			onempty();
+			onempty(field);
 		}
 	}
 

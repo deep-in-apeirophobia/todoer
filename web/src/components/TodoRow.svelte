@@ -40,12 +40,19 @@
 	const kept = $derived(todo.keep && !todo.done);
 	const hasMeta = $derived(!!(when || kept || todo.project || steps || todo.notes || (mode === "inbox" && todo.added_by)));
 
+	let row: HTMLElement;
+	/** Brings all of an opened todo into the window. */
+	function reveal() {
+		const tall = row.offsetHeight > innerHeight - 40;
+		row.scrollIntoView({ block: tall ? "start" : "nearest", behavior: ms(1) ? "smooth" : "auto" });
+	}
+
 	function toggle() {
 		app.open = open ? null : key;
 	}
 </script>
 
-<div class={["row", mode, { urgent: todo.urgent, done: todo.done, open, lifted }]}>
+<div bind:this={row} class={["row", mode, { urgent: todo.urgent, done: todo.done, open, lifted }]}>
 	{#if mode !== "inbox"}
 		<div class="lead">
 			<Check checked={todo.done} seed={key} label={todo.title} onchange={(done) => setDone(todo.id, done)} />
@@ -134,7 +141,7 @@
 	{/if}
 
 	{#if open}
-		<div class="more" transition:slide={{ duration: ms(220) }}>
+		<div class="more" transition:slide={{ duration: ms(220) }} onintroend={reveal}>
 			<Details {todo} {mode} projects={app.state?.projects ?? []} onclose={toggle} />
 		</div>
 	{/if}
@@ -142,6 +149,7 @@
 
 <style>
 	.row {
+		scroll-margin: 16px;
 		display: grid;
 		grid-template-columns: 44px minmax(0, 1fr) auto;
 		align-items: start;

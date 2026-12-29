@@ -41,23 +41,27 @@ const MOST = 60; // the server's limit for one request
 
 // --- Keys ---
 // A todo typed here is shown before the server has given it an ID. It keeps
-// the key it was first shown with, so that its row is never built twice.
+// the key it was first shown with, so that its row is never built twice. Todos
+// and steps are numbered apart, so a step can have the number of a todo.
 
-const alias = new Map<number, number>();
+type Keys = Map<number, number>;
+const todoKeys: Keys = new Map();
+const stepKeys: Keys = new Map();
 const born = new Map<number, Promise<number>>();
 let temp = -1;
 
-export const keyOf = (id: number) => alias.get(id) ?? id;
+export const keyOf = (id: number) => todoKeys.get(id) ?? id;
+export const stepKeyOf = (id: number) => stepKeys.get(id) ?? id;
 
 class Gone extends Error {}
 
 /** The server's ID, waiting for it if the thing is still on its way there. */
 const real = (id: number): Promise<number> => (id > 0 ? Promise.resolve(id) : (born.get(id) ?? Promise.reject(new Gone())));
 
-function bear<T extends { id: number }>(id: number, made: Promise<T | undefined>) {
+function bear<T extends { id: number }>(keys: Keys, id: number, made: Promise<T | undefined>) {
 	const p = made.then((t) => {
 		if (!t) throw new Gone();
-		alias.set(t.id, id);
+		keys.set(t.id, id);
 		return t.id;
 	});
 	p.catch(() => {});
@@ -358,7 +362,7 @@ export function add(title: string) {
 		() => take(id),
 		`Could not add “${brief(title)}”.`,
 	);
-	bear(id, made);
+	bear(todoKeys, id, made);
 	made.then((t) => {
 		const mine = t && app.state?.todos.find((x) => x.id === id);
 		if (mine) Object.assign(mine, { id: t.id, day: t.day, created_at: t.created_at });
@@ -489,7 +493,7 @@ export function addStep(todo: number, title: string) {
 		},
 		`Could not add “${brief(title)}”.`,
 	).then((fresh) => fresh?.subitems.at(-1));
-	bear(id, made);
+	bear(stepKeys, id, made);
 	made.then((s) => {
 		const mine = s && t.subitems.find((x) => x.id === id);
 		if (mine) mine.id = s.id;

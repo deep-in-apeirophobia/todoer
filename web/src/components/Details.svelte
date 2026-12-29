@@ -1,7 +1,7 @@
 <script lang="ts">
 	// What is inside a todo: steps, notes, and the optional things.
 	import type { Project, Todo } from "../lib/api";
-	import { addStep, colorOf, edit, editStep, keyOf, remove, removeStep } from "../lib/store.svelte";
+	import { addStep, colorOf, edit, editStep, keyOf, remove, removeStep, stepKeyOf } from "../lib/store.svelte";
 	import Check from "./Check.svelte";
 	import Highlight from "./Highlight.svelte";
 	import Mark from "./Mark.svelte";
@@ -23,6 +23,13 @@
 	);
 	const uid = $props.id();
 
+	/** From one step to the next or the one before. Past either end is the line
+	 *  for a new step: writing steps never leaves the steps. */
+	function goOn(field: HTMLElement, by: 1 | -1) {
+		const fields = [...(field.closest("ul")?.querySelectorAll("textarea") ?? [])];
+		fields.at((fields.indexOf(field as HTMLTextAreaElement) + by) % fields.length)?.focus();
+	}
+
 	// What is in the project field, while it is being typed too: a name the
 	// server knows is highlighted as soon as it is whole, and a new one once
 	// the server has answered with its color.
@@ -33,12 +40,12 @@
 <div class="details">
 	{#if todo.subitems.length || !fixed}
 		<ul class="steps">
-			{#each todo.subitems as sub (keyOf(sub.id))}
+			{#each todo.subitems as sub (stepKeyOf(sub.id))}
 				<li class={{ done: sub.done }}>
 					<Check
 						small
 						checked={sub.done}
-						seed={keyOf(sub.id)}
+						seed={stepKeyOf(sub.id)}
 						label={sub.title}
 						onchange={(done) => editStep(todo.id, sub.id, { done })}
 					/>
@@ -46,11 +53,15 @@
 						<Writing
 							text={sub.title}
 							struck={sub.done}
-							seed={keyOf(sub.id)}
+							seed={stepKeyOf(sub.id)}
 							editable={!fixed}
 							label="Step"
 							onsave={(title) => editStep(todo.id, sub.id, { title })}
-							onempty={() => removeStep(todo.id, sub.id)}
+							onenter={(field) => goOn(field, 1)}
+							onempty={(field) => {
+								goOn(field, -1);
+								removeStep(todo.id, sub.id);
+							}}
 						/>
 					</div>
 					{#if !fixed}
@@ -281,12 +292,14 @@
 		width: 9em;
 	}
 	.named {
+		position: relative;
 		display: inline-flex;
 	}
 	.named[data-hl] input {
 		color: var(--hl-ink);
 	}
 	.under {
+		pointer-events: none;
 		position: absolute;
 		inset: 0;
 		display: block;
