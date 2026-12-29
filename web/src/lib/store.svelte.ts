@@ -4,6 +4,7 @@
 import { ApiError, api, onChange, type Day, type Patch, type State, type Subitem, type Todo } from "./api";
 import { localDay } from "./dates";
 import { go, router } from "./router.svelte";
+import { forget, save, saved } from "./saved";
 
 export interface Toast {
 	id: number;
@@ -19,9 +20,12 @@ export const app = $state({
 	pastEnd: false,
 	/** The last read failed. It is tried again. */
 	down: false,
-	/** Why, when the server said it in words for the user (a 502: the user's
-	 *  Bluesky server, where the todos are, did not answer). */
+	/** Why, in words for the user: there is no connection, or the server said
+	 *  it (a 502: the user's Bluesky server, where the todos are, did not
+	 *  answer). */
 	trouble: "",
+	/** When the lists were read, if they are the copy this browser kept. */
+	savedAt: 0,
 	toast: null as Toast | null,
 	/** Key of the todo that is open, if one is. */
 	open: null as number | null,
@@ -124,6 +128,7 @@ async function refresh() {
 		}
 		app.down = false;
 		app.trouble = "";
+		app.savedAt = 0;
 		app.state = state;
 		if (inbox) app.inbox = inbox;
 		if (past) {
@@ -132,9 +137,11 @@ async function refresh() {
 			if (past.length < days) app.pastEnd = true;
 			app.past = [...past, ...older];
 		}
+		save({ state, inbox: app.inbox, past: app.past });
 	} catch (err) {
 		if (mine !== run || signedOut(err)) return;
 		app.down = true;
+		if (!app.state) showSaved();
 		app.trouble = told(err);
 		stale = true;
 		// A Bluesky server that is not answering is asked less often.
@@ -142,8 +149,19 @@ async function refresh() {
 	}
 }
 
-/** What the server said went wrong, if it said it for the user to read. */
+/** Puts the kept copy on the page. */
+function showSaved() {
+	const copy = saved();
+	if (!copy) return;
+	app.state = copy.state;
+	app.inbox = copy.inbox;
+	app.past = copy.past;
+	app.savedAt = copy.at;
+}
+
+/** What went wrong, if there are words for it that the user can read. */
 export function told(err: unknown): string {
+	if (!navigator.onLine && !(err instanceof ApiError)) return "You are offline.";
 	if (!(err instanceof ApiError) || err.status !== 502 || !err.message) return "";
 	return /[.!?]$/.test(err.message) ? err.message : err.message + ".";
 }
@@ -173,6 +191,7 @@ export async function older() {
 export function signedOut(err: unknown): boolean {
 	if (!(err instanceof ApiError) || err.status !== 401) return false;
 	stop();
+	forget();
 	app.state = app.inbox = app.past = null;
 	app.open = null;
 	// The session may be fine while the user's Bluesky server has ended
@@ -213,6 +232,9 @@ export function start() {
 		lastDay = day;
 		touch();
 	}, 15_000);
+	// Today's list can be shown at once while it is read again. Another day's
+	// would only flash by; it waits until the server turns out to be away.
+	if (!app.state && saved()?.state.today === lastDay) showSaved();
 	touch();
 }
 

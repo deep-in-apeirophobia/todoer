@@ -4,6 +4,7 @@
 	import Stroke from "./components/Stroke.svelte";
 	import { ms } from "./lib/motion";
 	import { router } from "./lib/router.svelte";
+	import { forget } from "./lib/saved";
 	import { app, retry, start } from "./lib/store.svelte";
 	import Inbox from "./pages/Inbox.svelte";
 	import Login from "./pages/Login.svelte";
@@ -25,10 +26,18 @@
 	const stuck = $derived(
 		app.down &&
 			(!app.state ||
+				!!app.savedAt ||
 				!!app.trouble ||
 				(router.path === "/inbox" && !app.inbox) ||
 				(router.path === "/past" && !app.past)),
 	);
+	const notice = $derived.by(() => {
+		const why = app.trouble || "Cannot reach the server. Trying again.";
+		if (!app.savedAt) return why;
+		const day = new Date(app.savedAt).toDateString() === new Date().toDateString() ? {} : { day: "numeric", month: "long" };
+		const when = new Date(app.savedAt).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", ...day } as Intl.DateTimeFormatOptions);
+		return `${why} This is your list as of ${when}. Changes need a connection.`;
+	});
 	let trying = $state(false);
 	async function again() {
 		trying = true;
@@ -38,6 +47,7 @@
 
 	$effect(() => {
 		if (signedIn) start();
+		else forget(); // signing out leads here
 	});
 	$effect(() => {
 		document.title = here ? `${here.title} · todoer` : "todoer";
@@ -77,7 +87,7 @@
 				{:else}
 					{#if stuck}
 						<div class={["stuck", { alone: !app.state }]} role="alert">
-							<p>{app.trouble || "Cannot reach the server. Trying again."}</p>
+							<p>{notice}</p>
 							<button type="button" class="primary" disabled={trying} onclick={again}>
 								Try again<Stroke kind="box" seed={9} />
 							</button>

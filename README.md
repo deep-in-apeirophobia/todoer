@@ -8,6 +8,8 @@ A handwritten todo list for one day at a time. Agents can write to it too.
 - **Past** gets the list when the day ends, finished or not. You can bring a todo back to today, or mark it to stay on the list until it is done.
 - **Inbox** is where agents put tasks they found in email, Slack, Telegram, Asana and so on. You send the ones you want to today.
 
+It installs as an app from the browser's menu. Without a connection it opens with the lists as they were last read; changes need a connection.
+
 Todos can have subitems, notes, a deadline and a project. Each project has its own color. The settings have a download of everything, as JSON or CSV.
 
 You sign in with Bluesky.
