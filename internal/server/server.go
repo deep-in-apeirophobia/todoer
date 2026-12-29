@@ -543,7 +543,9 @@ func (s *server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(name, "assets/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
+	} else if name != "sw.js" {
+		// The service worker stays no-store: Cloudflare keeps scripts for
+		// hours on no-cache, and with them the old offline copy.
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	http.ServeFileFS(w, r, s.Files, name)
