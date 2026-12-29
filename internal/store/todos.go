@@ -39,6 +39,7 @@ type Todo struct {
 	Title     string     `json:"title"`
 	Notes     string     `json:"notes"`
 	Urgent    bool       `json:"urgent"`
+	Keep      bool       `json:"keep"` // goes along to the next day until it is done
 	Done      bool       `json:"done"`
 	DoneAt    *time.Time `json:"done_at"`
 	Deadline  Date       `json:"deadline"`
@@ -56,6 +57,7 @@ type NewTodo struct {
 	List      string   `json:"list,omitempty" jsonschema:"inbox (default) or today. Use today only when the user asked for it to go on today's list"`
 	Notes     string   `json:"notes,omitempty" jsonschema:"context the user needs to act on it"`
 	Urgent    bool     `json:"urgent,omitempty" jsonschema:"shown in red. Only for things that cannot wait"`
+	Keep      bool     `json:"keep,omitempty" jsonschema:"stays on today's list day after day until it is done, instead of moving to the past when the day ends. Only when the user asks for it"`
 	Deadline  Date     `json:"deadline,omitempty" jsonschema:"YYYY-MM-DD"`
 	Project   string   `json:"project,omitempty" jsonschema:"project or group. Reuse an existing name when one fits"`
 	Subitems  []string `json:"subitems,omitempty" jsonschema:"steps, one line each"`
@@ -72,6 +74,7 @@ type Patch struct {
 	List      *string `json:"list,omitempty" jsonschema:"move it: today or inbox"`
 	Notes     *string `json:"notes,omitempty" jsonschema:"empty string clears"`
 	Urgent    *bool   `json:"urgent,omitempty"`
+	Keep      *bool   `json:"keep,omitempty" jsonschema:"whether it stays on today's list until it is done, instead of moving to the past when the day ends"`
 	Done      *bool   `json:"done,omitempty"`
 	Deadline  *Date   `json:"deadline,omitempty" jsonschema:"YYYY-MM-DD; empty string clears"`
 	Project   *string `json:"project,omitempty" jsonschema:"empty string clears"`
@@ -104,7 +107,7 @@ const (
 // ErrTooManySubitems is the answer to one more than that.
 var ErrTooManySubitems = Invalid(fmt.Sprintf("a todo can have at most %d subitems", MaxSubitems))
 
-const todoColumns = `t.id, coalesce(t.day::text, ''), t.title, t.notes, t.urgent, t.done_at IS NOT NULL, t.done_at,
+const todoColumns = `t.id, coalesce(t.day::text, ''), t.title, t.notes, t.urgent, t.keep, t.done_at IS NOT NULL, t.done_at,
 	coalesce(t.deadline::text, ''), t.project, t.source, t.source_url, t.added_by, t.created_at,
 	(SELECT coalesce(json_agg(json_build_object('id', i.id, 'title', i.title, 'done', i.done) ORDER BY i.position, i.id), '[]')
 	 FROM subitems i WHERE i.todo_id = t.id)`
@@ -118,7 +121,7 @@ type querier interface {
 func todos(ctx context.Context, q querier, where string, args ...any) ([]Todo, error) {
 	rows, _ := q.Query(ctx, `SELECT `+todoColumns+` FROM todos t WHERE t.deleted_at IS NULL AND `+where, args...)
 	return pgx.AppendRows([]Todo{}, rows, func(r pgx.CollectableRow) (t Todo, err error) {
-		err = r.Scan(&t.ID, &t.Day, &t.Title, &t.Notes, &t.Urgent, &t.Done, &t.DoneAt, &t.Deadline, &t.Project,
+		err = r.Scan(&t.ID, &t.Day, &t.Title, &t.Notes, &t.Urgent, &t.Keep, &t.Done, &t.DoneAt, &t.Deadline, &t.Project,
 			&t.Source, &t.SourceURL, &t.AddedBy, &t.CreatedAt, &t.Subitems)
 		return t, err
 	})
@@ -133,6 +136,18 @@ func one(ctx context.Context, q querier, did string, id int64) (Todo, error) {
 		return Todo{}, ErrNotFound
 	}
 	return ts[0], nil
+}
+
+// Carry takes the todos to keep, and that are not done, from past days to the
+// top of today's list. It runs before anything else looks at the lists, so
+// nobody sees them on a day that is over.
+func (s *Store) Carry(ctx context.Context, u User) error {
+	_, err := s.db.Exec(ctx, `UPDATE todos t SET day = $2, position = o.n FROM (
+			SELECT id, (SELECT coalesce(min(position), 1) FROM todos WHERE did = $1 AND day = $2)
+				- row_number() OVER (ORDER BY day DESC, position DESC, id DESC) AS n
+			FROM todos WHERE did = $1 AND day < $2 AND keep AND done_at IS NULL AND deleted_at IS NULL) o
+		WHERE t.id = o.id`, u.DID, s.Today(u))
+	return err
 }
 
 // OnToday is today's list, in the user's order.
@@ -206,10 +221,10 @@ func (s *Store) Add(ctx context.Context, u User, n NewTodo) (t Todo, added bool,
 		}
 		var id int64
 		err := tx.QueryRow(ctx, `INSERT INTO todos (did, day, position, title, notes, urgent, deadline, project,
-				source, source_ref, source_url, added_by)
-			VALUES ($1, $2::date, `+nextPosition+`, $3, $4, $5, nullif($6, '')::date, $7, $8, $9, $10, $11)
+				source, source_ref, source_url, added_by, keep)
+			VALUES ($1, $2::date, `+nextPosition+`, $3, $4, $5, nullif($6, '')::date, $7, $8, $9, $10, $11, $12)
 			ON CONFLICT (did, source, source_ref) WHERE source_ref <> '' DO NOTHING RETURNING id`,
-			u.DID, day, n.Title, n.Notes, n.Urgent, string(n.Deadline), n.Project, n.Source, n.SourceRef, n.SourceURL, n.AddedBy).Scan(&id)
+			u.DID, day, n.Title, n.Notes, n.Urgent, string(n.Deadline), n.Project, n.Source, n.SourceRef, n.SourceURL, n.AddedBy, n.Keep).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			ts, err := todos(ctx, tx, `t.did = $1 AND t.source = $2 AND t.source_ref = $3`, u.DID, n.Source, n.SourceRef)
 			if err != nil {
@@ -283,9 +298,10 @@ func (s *Store) Update(ctx context.Context, u User, id int64, p Patch) (t Todo, 
 				title = coalesce($3, title), notes = coalesce($4, notes), urgent = coalesce($5, urgent),
 				project = coalesce($6, project), source_url = coalesce($7, source_url),
 				deadline = CASE WHEN $8::text IS NULL THEN deadline ELSE nullif($8, '')::date END,
+				keep = coalesce($11, keep),
 				done_at = CASE WHEN $9::boolean IS NULL THEN done_at WHEN $9 THEN coalesce(done_at, $10) END
 			WHERE did = $1 AND id = $2`,
-			u.DID, id, p.Title, p.Notes, p.Urgent, p.Project, p.SourceURL, deadline, p.Done, s.Now()); err != nil {
+			u.DID, id, p.Title, p.Notes, p.Urgent, p.Project, p.SourceURL, deadline, p.Done, s.Now(), p.Keep); err != nil {
 			return err
 		}
 		t, err = one(ctx, tx, u.DID, id)

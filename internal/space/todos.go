@@ -83,6 +83,32 @@ func (b *book) nextPosition(day store.Date) int64 {
 	return p + 1
 }
 
+func (s *Space) Carry(ctx context.Context, u store.User) error {
+	return s.use(ctx, u.DID, func(ctx context.Context, b *book) error {
+		today := u.TodayAt(s.now())
+		var kept []store.Record
+		for _, t := range b.todos {
+			if t.Keep && !t.Done && t.DeletedAt == nil && t.Day != "" && t.Day < today {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) == 0 {
+			return nil
+		}
+		slices.SortFunc(kept, func(x, y store.Record) int { return cmp.Or(cmp.Compare(x.Day, y.Day), byPosition(x, y)) })
+		first := int64(1)
+		for _, t := range b.todos {
+			if t.Day == today {
+				first = min(first, t.Position)
+			}
+		}
+		for i := range kept {
+			kept[i].Day, kept[i].Position = today, first-int64(len(kept)-i)
+		}
+		return s.save(ctx, b, u.DID, kept, nil)
+	})
+}
+
 func (s *Space) OnToday(ctx context.Context, u store.User) (ts []store.Todo, err error) {
 	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
 		ts = plain(b.on(u.TodayAt(s.now())))
@@ -187,7 +213,7 @@ func (s *Space) Add(ctx context.Context, u store.User, n store.NewTodo) (t store
 		}
 		now := *utc(new(s.now()))
 		id := b.nextID(now)
-		r := store.Record{Todo: store.Todo{ID: id, Title: n.Title, Notes: n.Notes, Urgent: n.Urgent, Deadline: n.Deadline,
+		r := store.Record{Todo: store.Todo{ID: id, Title: n.Title, Notes: n.Notes, Urgent: n.Urgent, Keep: n.Keep, Deadline: n.Deadline,
 			Project: n.Project, Source: n.Source, SourceURL: n.SourceURL, AddedBy: n.AddedBy, CreatedAt: now,
 			Subitems: []store.Subitem{}}, SourceRef: n.SourceRef}
 		if n.List == store.Today {
@@ -242,6 +268,7 @@ func (s *Space) Update(ctx context.Context, u store.User, id int64, p store.Patc
 		set(&t.Title, p.Title)
 		set(&t.Notes, p.Notes)
 		set(&t.Urgent, p.Urgent)
+		set(&t.Keep, p.Keep)
 		set(&t.Project, p.Project)
 		set(&t.SourceURL, p.SourceURL)
 		set(&t.Deadline, p.Deadline)

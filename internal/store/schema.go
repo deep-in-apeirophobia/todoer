@@ -87,6 +87,10 @@ CREATE TABLE server_keys (
 	name   text PRIMARY KEY,
 	secret text NOT NULL
 );
+`, `
+-- Todos that go along to the next day until they are done.
+ALTER TABLE todos ADD COLUMN keep boolean NOT NULL DEFAULT false;
+CREATE INDEX todos_keep ON todos (did) WHERE keep AND done_at IS NULL;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

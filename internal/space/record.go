@@ -29,6 +29,7 @@ type record struct {
 	Day       store.Date `json:"day,omitempty"`
 	Position  int64      `json:"position"`
 	Urgent    bool       `json:"urgent,omitempty"`
+	Keep      bool       `json:"keep,omitempty"`
 	Notes     string     `json:"notes,omitempty"`
 	Deadline  store.Date `json:"deadline,omitempty"`
 	Project   string     `json:"project,omitempty"`
@@ -51,7 +52,7 @@ type subitem struct {
 func rkey(id int64) string { return strconv.FormatInt(id, 10) }
 
 func encode(t store.Record) record {
-	r := record{Type: Collection, Title: t.Title, Day: t.Day, Position: t.Position, Urgent: t.Urgent, Notes: t.Notes,
+	r := record{Type: Collection, Title: t.Title, Day: t.Day, Position: t.Position, Urgent: t.Urgent, Keep: t.Keep, Notes: t.Notes,
 		Deadline: t.Deadline, Project: t.Project, Source: t.Source, SourceRef: t.SourceRef, SourceURL: t.SourceURL,
 		AddedBy: t.AddedBy, DoneAt: utc(t.DoneAt), CreatedAt: *utc(&t.CreatedAt), DeletedAt: utc(t.DeletedAt)}
 	for _, s := range t.Subitems {
@@ -71,7 +72,7 @@ func decode(rkey string, value json.RawMessage) (t store.Record, ok bool) {
 	if err := json.Unmarshal(value, &r); err != nil || r.Title == "" || r.Day.Check("day") != nil || r.Deadline.Check("deadline") != nil {
 		return t, false
 	}
-	t = store.Record{Todo: store.Todo{ID: id, Title: r.Title, Day: r.Day, Urgent: r.Urgent, Notes: r.Notes, Deadline: r.Deadline,
+	t = store.Record{Todo: store.Todo{ID: id, Title: r.Title, Day: r.Day, Urgent: r.Urgent, Keep: r.Keep, Notes: r.Notes, Deadline: r.Deadline,
 		Project: r.Project, Source: r.Source, SourceURL: r.SourceURL, AddedBy: r.AddedBy, DoneAt: utc(r.DoneAt),
 		Done: r.DoneAt != nil, CreatedAt: *utc(&r.CreatedAt), Subitems: []store.Subitem{}},
 		Position: r.Position, SourceRef: r.SourceRef, DeletedAt: utc(r.DeletedAt)}

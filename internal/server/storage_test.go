@@ -127,7 +127,7 @@ func TestMove(t *testing.T) {
 	c.add(m{"title": "yesterday", "list": "today", "project": "p1"})
 	a.now = a.now.Add(24*time.Hour + 123456789*time.Nanosecond)
 	for i := range 5 {
-		c.add(m{"title": fmt.Sprint("today ", i), "list": "today", "urgent": i == 1, "deadline": "2026-12-31", "notes": "n\nکار", "subitems": []string{"a", "b"}})
+		c.add(m{"title": fmt.Sprint("today ", i), "list": "today", "urgent": i == 1, "keep": i == 2, "deadline": "2026-12-31", "notes": "n\nکار", "subitems": []string{"a", "b"}})
 	}
 	st := c.state()
 	c.call("PUT", "/api/today/order", m{"ids": []int64{st.Todos[4].ID, st.Todos[0].ID}}, nil, 204)
@@ -355,6 +355,7 @@ func TestPDSThatFails(t *testing.T) {
 	a.world.Down = true
 	a.world.Unlock()
 	c.call("PATCH", fmt.Sprintf("/api/todos/%d", x.ID), m{"title": "y"}, nil, 502)
+	c.call("GET", "/api/tokens", nil, nil, 200)
 	a.world.Lock()
 	a.world.Down = false
 	a.world.Unlock()

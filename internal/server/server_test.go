@@ -379,6 +379,61 @@ func todayAndHistory(t *testing.T, a *app) {
 	}
 }
 
+func TestKeepUntilDone(t *testing.T) { onBoth(t, alice, keepUntilDone) }
+
+func keepUntilDone(t *testing.T, a *app) {
+	c := a.signedIn(alice)
+	patch := func(id int64, p m) {
+		t.Helper()
+		c.call("PATCH", fmt.Sprintf("/api/todos/%d", id), p, nil, 200)
+	}
+	past := func() string {
+		t.Helper()
+		var out struct{ Days []store.Day }
+		c.call("GET", "/api/past", nil, &out, 200)
+		var s []string
+		for _, d := range out.Days {
+			s = append(s, string(d.Day)[8:]+":"+titles(d.Todos))
+		}
+		return strings.Join(s, " ")
+	}
+	k1 := c.add(m{"title": "k1", "list": "today", "keep": true})
+	c.add(m{"title": "plain", "list": "today"})
+	k2 := c.add(m{"title": "k2", "list": "today"})
+	done := c.add(m{"title": "done", "list": "today", "keep": true})
+	gone := c.add(m{"title": "gone", "list": "today", "keep": true})
+	c.add(m{"title": "waiting", "keep": true})
+	patch(k2.ID, m{"keep": true})
+	patch(done.ID, m{"done": true})
+	c.call("DELETE", fmt.Sprintf("/api/todos/%d", gone.ID), nil, nil, 204)
+
+	// Two days later, with a todo added before anybody looks at the list.
+	a.now = a.now.Add(48 * time.Hour)
+	c.add(m{"title": "new", "list": "today"})
+	st := c.state()
+	if titles(st.Todos) != "k1,k2,new" || !st.Todos[0].Keep || st.Todos[0].Day != "2026-12-31" || st.Counts.Leftover != 1 || st.Counts.Inbox != 1 {
+		t.Fatalf("%s %+v", titles(st.Todos), st.Counts)
+	}
+	if got := past(); got != "29:plain,done" {
+		t.Fatal(got)
+	}
+	// Done, it stays on the day it was done.
+	patch(k1.ID, m{"done": true})
+	patch(k2.ID, m{"keep": false})
+	a.now = a.now.Add(24 * time.Hour)
+	if got := titles(c.state().Todos); got != "" {
+		t.Fatal(got)
+	}
+	if got := past(); got != "31:k1,k2,new 29:plain,done" {
+		t.Fatal(got)
+	}
+	// Keeping one from a past day brings it back.
+	patch(k2.ID, m{"keep": true})
+	if got := titles(c.state().Todos); got != "k2" {
+		t.Fatal(got)
+	}
+}
+
 func TestDayFollowsTheUsersTimezone(t *testing.T) { onBoth(t, alice, dayFollowsTheUsersTimezone) }
 
 func dayFollowsTheUsersTimezone(t *testing.T, a *app) {

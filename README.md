@@ -5,7 +5,7 @@ A handwritten todo list for one day at a time. Agents can write to it too.
 <https://todoer.atrin.dev>
 
 - **Today** is the main page and holds one list. Drag to put what matters first. Urgent is red.
-- **Past** gets the list when the day ends, finished or not. You can bring a todo back to today.
+- **Past** gets the list when the day ends, finished or not. You can bring a todo back to today, or mark it to stay on the list until it is done.
 - **Inbox** is where agents put tasks they found in email, Slack, Telegram, Asana and so on. You send the ones you want to today.
 
 Todos can have subitems, notes, a deadline and a project.

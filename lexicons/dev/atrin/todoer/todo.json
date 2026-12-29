@@ -17,6 +17,7 @@
           },
           "position": { "type": "integer", "description": "Order in its list, lowest first." },
           "urgent": { "type": "boolean" },
+          "keep": { "type": "boolean", "description": "Goes along to the next day until it is done." },
           "notes": { "type": "string", "maxGraphemes": 10000, "maxLength": 100000 },
           "deadline": { "type": "string", "description": "YYYY-MM-DD" },
           "project": { "type": "string" },

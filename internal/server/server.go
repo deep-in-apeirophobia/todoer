@@ -60,18 +60,29 @@ func New(cfg Config) http.Handler {
 	api := func(pattern string, h func(*http.Request, caller) (any, error)) {
 		mux.HandleFunc(pattern, s.api(h))
 	}
+	lists := func(pattern string, h func(*http.Request, caller) (any, error)) {
+		api(pattern, func(r *http.Request, c caller) (any, error) {
+			c, release, err := s.withTodos(r.Context(), c)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+			return h(r, c)
+		})
+	}
 	mux.HandleFunc("GET /api/login", s.loginInfo)
-	api("GET /api/state", s.getState)
-	api("GET /api/inbox", s.getInbox)
-	api("GET /api/past", s.getPast)
-	api("PUT /api/today/order", s.putOrder)
-	api("POST /api/todos", s.postTodo)
-	api("PATCH /api/todos/{id}", s.patchTodo)
-	api("DELETE /api/todos/{id}", s.deleteTodo)
-	api("POST /api/todos/{id}/restore", s.restoreTodo)
-	api("POST /api/todos/{id}/subitems", s.postSubitem)
-	api("PATCH /api/subitems/{id}", s.patchSubitem)
-	api("DELETE /api/subitems/{id}", s.deleteSubitem)
+	lists("GET /api/state", s.getState)
+	lists("GET /api/inbox", s.getInbox)
+	lists("GET /api/past", s.getPast)
+	lists("PUT /api/today/order", s.putOrder)
+	lists("POST /api/todos", s.postTodo)
+	lists("PATCH /api/todos/{id}", s.patchTodo)
+	lists("DELETE /api/todos/{id}", s.deleteTodo)
+	lists("POST /api/todos/{id}/restore", s.restoreTodo)
+	lists("POST /api/todos/{id}/subitems", s.postSubitem)
+	lists("PATCH /api/subitems/{id}", s.patchSubitem)
+	lists("DELETE /api/subitems/{id}", s.deleteSubitem)
+	// These work even when the user's PDS does not.
 	api("GET /api/tokens", s.getTokens)
 	api("POST /api/tokens", s.postToken)
 	api("DELETE /api/tokens/{id}", s.deleteToken)
@@ -416,7 +427,14 @@ func (s *server) caller(w http.ResponseWriter, r *http.Request) (caller, error) 
 // withTodos finds the caller's todos, which do not move until release.
 func (s *server) withTodos(ctx context.Context, c caller) (_ caller, release func(), err error) {
 	c.todos, c.storage, release, err = s.Backend.Todos(ctx, c.DID)
-	return c, release, err
+	if err != nil {
+		return c, nil, err
+	}
+	if err := c.todos.Carry(ctx, c.User); err != nil {
+		release()
+		return c, nil, err
+	}
+	return c, release, nil
 }
 
 // --- JSON ---
@@ -428,12 +446,6 @@ func (s *server) api(h func(*http.Request, caller) (any, error)) http.HandlerFun
 			s.fail(w, r, err)
 			return
 		}
-		c, release, err := s.withTodos(r.Context(), c)
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		defer release()
 		v, err := h(r, c)
 		if err != nil {
 			s.fail(w, r, err)

@@ -9,7 +9,7 @@ The user's todo list, at <https://todoer.atrin.dev>. You reach it through the `t
 
 ## The lists
 
-- **Today** is the short list the user works from, in their own order. When the day ends, it moves to the past by itself, unfinished todos included.
+- **Today** is the short list the user works from, in their own order. When the day ends, it moves to the past by itself, unfinished todos included. Only todos marked `keep` stay on it until they are done.
 - **Inbox** is where agents put what they find. The user picks from it.
 - **Past** is every finished day.
 
