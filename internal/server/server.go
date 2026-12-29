@@ -37,6 +37,9 @@ type Config struct {
 	DevDID string
 	Files  fs.FS
 	Log    *slog.Logger
+	// AppClient fetches the documents of apps that want to connect. For tests;
+	// nil is one that refuses private addresses.
+	AppClient *http.Client
 }
 
 type server struct {
@@ -44,11 +47,12 @@ type server struct {
 	host   string
 	hub    hub
 	logins *rate.Limiter
+	oauth  *oauthServer
 }
 
 func New(cfg Config) http.Handler {
 	u, _ := url.Parse(cfg.PublicURL)
-	s := &server{Config: cfg, host: u.Host, logins: rate.NewLimiter(rate.Every(5*time.Second), 10)}
+	s := &server{Config: cfg, host: u.Host, logins: rate.NewLimiter(rate.Every(5*time.Second), 10), oauth: newOAuthServer(cfg)}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
@@ -58,6 +62,12 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("POST /auth/logout", s.logout)
 	mux.HandleFunc("POST /auth/storage", s.move)
 	mux.Handle("/mcp", s.mcp())
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource", s.resourceMetadata)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", s.resourceMetadata)
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.serverMetadata)
+	mux.HandleFunc("GET /oauth/authorize", s.authorize)
+	mux.HandleFunc("POST /oauth/token", s.token)
+	mux.HandleFunc("POST /oauth/revoke", s.revoke)
 
 	api := func(pattern string, h func(*http.Request, caller) (any, error)) {
 		mux.HandleFunc(pattern, s.api(h))
@@ -89,6 +99,9 @@ func New(cfg Config) http.Handler {
 	api("GET /api/tokens", s.getTokens)
 	api("POST /api/tokens", s.postToken)
 	api("DELETE /api/tokens/{id}", s.deleteToken)
+	api("DELETE /api/apps/{id}", s.deleteApp)
+	api("GET /api/connect/{id}", s.getConnect)
+	api("POST /api/connect/{id}", s.postConnect)
 	api("GET /api/push", s.getPush)
 	api("PUT /api/push", s.putPush)
 	api("DELETE /api/push", s.deletePush)
@@ -97,6 +110,12 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("/", s.page)
 
 	return s.headers(http.NewCrossOriginProtection().Handler(mux))
+}
+
+// inSignIn is true for the pages an app passes the user through to connect. If
+// it does so in a pop-up window, it needs to stay in touch with that.
+func inSignIn(path string) bool {
+	return path == "/connect" || path == "/login" || strings.HasPrefix(path, "/oauth/") || strings.HasPrefix(path, "/auth/")
 }
 
 func (s *server) headers(next http.Handler) http.Handler {
@@ -109,7 +128,9 @@ func (s *server) headers(next http.Handler) http.Handler {
 			"form-action 'self' https:; frame-ancestors 'none'; base-uri 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		if !inSignIn(r.URL.Path) {
+			h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		}
 		h.Set("Cache-Control", "no-store")
 		if s.Login.Secure {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
@@ -284,7 +305,17 @@ func (s *server) signInWithSpace(w http.ResponseWriter, r *http.Request, res aut
 		}
 	}
 	s.setCookie(w, "session", secret, store.SessionTTL)
-	redirect(w, r, "/")
+	s.goOn(w, r)
+}
+
+// goOn leads to where the user was going when they had to sign in.
+func (s *server) goOn(w http.ResponseWriter, r *http.Request) {
+	to := "/"
+	if id := s.cookie(r, "connect"); id != "" {
+		s.setCookie(w, "connect", "", 0)
+		to = "/connect?id=" + url.QueryEscape(id)
+	}
+	redirect(w, r, to)
 }
 
 func (s *server) signInFailed(w http.ResponseWriter, r *http.Request, err error) {
@@ -300,7 +331,7 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request, acct auth.Accoun
 		return
 	}
 	s.setCookie(w, "session", secret, store.SessionTTL)
-	redirect(w, r, "/")
+	s.goOn(w, r)
 }
 
 // move takes the form that says where the todos should be. Moving to a space

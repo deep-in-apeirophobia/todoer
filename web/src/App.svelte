@@ -7,6 +7,7 @@
 	import { router } from "./lib/router.svelte";
 	import { forget } from "./lib/saved";
 	import { app, retry, start } from "./lib/store.svelte";
+	import Connect from "./pages/Connect.svelte";
 	import Inbox from "./pages/Inbox.svelte";
 	import Login from "./pages/Login.svelte";
 	import Past from "./pages/Past.svelte";
@@ -18,6 +19,7 @@
 		"/inbox": { page: Inbox, title: "Inbox" },
 		"/past": { page: Past, title: "Past days" },
 		"/settings": { page: Settings, title: "Settings" },
+		"/connect": { page: Connect, title: "Connect an app" },
 		"/login": { page: Login, title: "Sign in" },
 	};
 	const here = $derived(pages[router.path]);

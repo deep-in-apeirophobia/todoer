@@ -106,6 +106,27 @@ CREATE TABLE push_subscriptions (
 );
 -- The last day whose deadlines the user was reminded of.
 ALTER TABLE users ADD COLUMN reminded_on date;
+`, `
+-- Apps the user connected through OAuth, such as Claude or ChatGPT. Several
+-- can be the same app on different computers.
+CREATE TABLE apps (
+	id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	did          text NOT NULL REFERENCES users ON DELETE CASCADE,
+	client_id    text NOT NULL,
+	name         text NOT NULL,
+	created_at   timestamptz NOT NULL DEFAULT now(),
+	last_used_at timestamptz
+);
+CREATE INDEX apps_did ON apps (did);
+CREATE TABLE app_tokens (
+	hash       bytea PRIMARY KEY,
+	app        bigint NOT NULL REFERENCES apps ON DELETE CASCADE,
+	refresh    boolean NOT NULL,
+	expires_at timestamptz NOT NULL,
+	-- When a refresh token was exchanged for the next one.
+	used_at    timestamptz
+);
+CREATE INDEX app_tokens_app ON app_tokens (app);
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

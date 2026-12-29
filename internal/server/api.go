@@ -143,7 +143,11 @@ func (s *server) getTokens(r *http.Request, c caller) (any, error) {
 		return nil, errSessionOnly
 	}
 	ts, err := s.Store.Tokens(r.Context(), c.DID)
-	return map[string]any{"tokens": ts, "mcp_url": s.PublicURL + "/mcp"}, err
+	if err != nil {
+		return nil, err
+	}
+	apps, err := s.Store.Apps(r.Context(), c.DID)
+	return map[string]any{"tokens": ts, "apps": apps, "mcp_url": s.resource()}, err
 }
 
 func (s *server) postToken(r *http.Request, c caller) (any, error) {

@@ -29,7 +29,9 @@ A space is access control, not encryption. The people who run your PDS could rea
 
 ## Connect an agent
 
-Make a token in the settings, then give the agent the MCP server:
+**Claude, ChatGPT and other apps with connectors:** add `https://todoer.atrin.dev/mcp` as a custom connector with OAuth. The app sends you here to sign in and allow it. It needs no client ID or secret: todoer is its own OAuth server, and apps identify themselves with a [client ID metadata document](https://modelcontextprotocol.io/specification/latest/basic/authorization/client-registration).
+
+**Anything else:** make a token in the settings, then give the agent the MCP server:
 
 ```sh
 claude mcp add --transport http todoer https://todoer.atrin.dev/mcp --header "Authorization: Bearer todoer_..."

@@ -102,7 +102,7 @@ func newApp(t *testing.T, allowed string) *app {
 	push.Gather = 100 * time.Millisecond
 	a.cfg = Config{Store: st, Backend: back, Notify: push, Login: login, Allowed: list, PublicURL: public,
 		Files: fstest.MapFS{"index.html": {Data: []byte("<p>page")}, "assets/a.js": {Data: []byte("1")}},
-		Log:   log}
+		Log:   log, AppClient: &http.Client{Transport: web}}
 	a.handler.Store(new(New(a.cfg)))
 	a.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*a.handler.Load()).ServeHTTP(w, r) })
 	a.srv.Start()

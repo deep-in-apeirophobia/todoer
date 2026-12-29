@@ -4,18 +4,19 @@
 	import { onMount, tick } from "svelte";
 	import { flip } from "svelte/animate";
 	import Stroke from "./Stroke.svelte";
-	import { api, type Token } from "../lib/api";
+	import { api, type App, type Token } from "../lib/api";
 	import { ago } from "../lib/dates";
 	import { arrive, leave, settle } from "../lib/motion";
 	import { app, say, signedOut, told } from "../lib/store.svelte";
 
 	let tokens = $state<Token[] | null>(null);
+	let apps = $state<App[]>([]);
 	let url = $state("");
 	let name = $state("");
 	let busy = $state(false);
 	/** The token just made. Its secret is not kept anywhere else. */
 	let made = $state<Token | null>(null);
-	let asking = $state<number | null>(null);
+	let asking = $state<string | null>(null);
 	let copied = $state("");
 	/** Why the tokens could not be read, if they could not. */
 	let failed = $state("");
@@ -28,6 +29,7 @@
 		try {
 			const r = await api.tokens();
 			tokens = r.tokens;
+			apps = r.apps;
 			url = r.mcp_url;
 		} catch (err) {
 			if (!signedOut(err)) failed = told(err) || "Could not load the tokens.";
@@ -73,6 +75,19 @@
 		}
 	}
 
+	async function disconnect(a: App) {
+		const was = apps;
+		apps = apps.filter((x) => x.id !== a.id);
+		asking = null;
+		try {
+			await api.removeApp(a.id);
+		} catch (err) {
+			if (signedOut(err)) return;
+			apps = was;
+			say(`Could not remove ${a.name}.`);
+		}
+	}
+
 	async function copy(what: string, text: string) {
 		try {
 			await navigator.clipboard.writeText(text);
@@ -84,8 +99,20 @@
 	}
 </script>
 
+{#snippet removing(key: string, label: string, yes: () => void)}
+	{#if asking === key}
+		<span class="ask">
+			Remove?
+			<button type="button" class="quiet yes" onclick={yes}>Yes</button>
+			<button type="button" class="quiet" onclick={() => (asking = null)}>No</button>
+		</span>
+	{:else}
+		<button type="button" class="quiet" aria-label={label} onclick={() => (asking = key)}>Remove</button>
+	{/if}
+{/snippet}
+
 <h2 class="part" id="agents" bind:this={heading}>Agents<Stroke seed={12} /></h2>
-<p class="lede">An agent adds todos to your inbox. Give each one its own token.</p>
+<p class="lede">An agent adds todos to your inbox, and can read your lists.</p>
 
 {#if failed}
 	<p class="failed" role="alert">
@@ -120,6 +147,27 @@
 			</div>
 		{/if}
 
+		<p class="how">
+			<strong>Claude, ChatGPT</strong> and other apps with connectors: add this address there, then sign in here when it asks. No
+			token needed.
+		</p>
+		<p class="how"><strong>Others</strong>, such as scripts: give each one its own token.</p>
+
+		{#if apps.length}
+			<h3>Connected apps<Stroke seed={13} /></h3>
+			<ul class="tokens apps">
+				{#each apps as a (a.id)}
+					<li animate:flip={settle} in:arrive out:leave>
+						<div class="who">
+							<span class="name" dir="auto">{a.name}</span>
+							<span class="when">{new URL(a.client_id).host} · {a.last_used_at ? `used ${ago(a.last_used_at, today)}` : `connected ${ago(a.created_at, today)}`}</span>
+						</div>
+						{@render removing(`app-${a.id}`, `Remove ${a.name}`, () => disconnect(a))}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+
 		<form class="new" onsubmit={create}>
 			<label for="token-name">New token</label>
 			<div class="line">
@@ -145,15 +193,7 @@
 							<span class="name" dir="auto">{t.name}</span>
 							<span class="when">made {ago(t.created_at, today)} · {t.last_used_at ? `used ${ago(t.last_used_at, today)}` : "never used"}</span>
 						</div>
-						{#if asking === t.id}
-							<span class="ask">
-								Remove?
-								<button type="button" class="quiet yes" onclick={() => remove(t)}>Yes</button>
-								<button type="button" class="quiet" onclick={() => (asking = null)}>No</button>
-							</span>
-						{:else}
-							<button type="button" class="quiet" aria-label="Remove the token {t.name}" onclick={() => (asking = t.id)}>Remove</button>
-						{/if}
+						{@render removing(`token-${t.id}`, `Remove the token ${t.name}`, () => remove(t))}
 					</li>
 				{/each}
 			</ul>
@@ -202,6 +242,22 @@
 		line-height: 1.5;
 		overflow-wrap: anywhere;
 		user-select: all;
+	}
+	.how {
+		max-width: 34em;
+		margin: 0 0 10px;
+		color: var(--pencil);
+		font-size: var(--small);
+	}
+	.how strong {
+		color: var(--ink);
+		font-weight: 600;
+	}
+	.apps {
+		margin-bottom: 30px;
+	}
+	.new {
+		margin-top: 26px;
 	}
 	.copy {
 		margin-right: -10px;

@@ -68,6 +68,27 @@ export interface Token {
 	secret?: string;
 }
 
+/** An app connected through OAuth, such as Claude or ChatGPT. */
+export interface App {
+	id: number;
+	/** Address of the document about the app. Its host says whose it is. */
+	client_id: string;
+	name: string;
+	created_at: string;
+	last_used_at: string | null;
+}
+
+/** An app that asks to be connected. */
+export interface Ask {
+	/** What it calls itself. Anyone can take any name. */
+	name: string;
+	/** Whose it is, which is certain. */
+	host: string;
+	goes_to: string;
+	/** It runs on the user's own computer. */
+	local: boolean;
+}
+
 export type List = "today" | "inbox";
 
 export interface NewTodo {
@@ -157,9 +178,17 @@ export const api = {
 		call<Todo>("PATCH", `/subitems/${id}`, patch),
 	removeSubitem: (id: number) => call<Todo>("DELETE", `/subitems/${id}`),
 
-	tokens: () => call<{ tokens: Token[]; mcp_url: string }>("GET", "/tokens"),
+	tokens: () => call<{ tokens: Token[]; apps: App[]; mcp_url: string }>("GET", "/tokens"),
 	createToken: (name: string) => call<Token>("POST", "/tokens", { name }),
 	removeToken: (id: number) => call<void>("DELETE", `/tokens/${id}`),
+
+	removeApp: (id: number) => call<void>("DELETE", `/apps/${id}`),
+	/** GET /oauth/authorize leads to /connect?id=, or to /connect?error=
+	 *  unknown_app | busy. */
+	ask: (id: string) => call<Ask>("GET", `/connect/${encodeURIComponent(id)}`),
+	/** Returns where to go with the answer. */
+	answer: (id: string, allow: boolean) =>
+		call<{ redirect: string }>("POST", `/connect/${encodeURIComponent(id)}`, { allow }).then((r) => r.redirect),
 
 	/** The server's push key, and where this session's notifications go. */
 	push: () => call<{ key: string; endpoint: string }>("GET", "/push"),

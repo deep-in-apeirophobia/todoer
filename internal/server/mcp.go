@@ -176,6 +176,9 @@ func (s *server) mcp() http.Handler {
 	verify := func(ctx context.Context, secret string, _ *http.Request) (*mcpauth.TokenInfo, error) {
 		c, err := s.tokenCaller(ctx, secret)
 		if errors.Is(err, errSignedOut) {
+			c, err = s.appCaller(ctx, secret)
+		}
+		if errors.Is(err, errSignedOut) {
 			return nil, mcpauth.ErrInvalidToken
 		}
 		if err != nil {
@@ -184,12 +187,16 @@ func (s *server) mcp() http.Handler {
 		}
 		return &mcpauth.TokenInfo{UserID: c.DID, Extra: map[string]any{"caller": c}}, nil
 	}
-	return mcpauth.RequireBearerToken(verify, &mcpauth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
+	return mcpauth.RequireBearerToken(verify, &mcpauth.RequireBearerTokenOptions{AllowMissingExpiration: true,
+		// This is how an app finds out that it can ask the user to connect it.
+		ResourceMetadataURL: s.PublicURL + "/.well-known/oauth-protected-resource/mcp"})(h)
 }
 
 // tool registers a tool that acts for the token's account, tells open pages
 // when it may have changed something, and keeps internal errors in the log.
 func tool[In, Out any](s *server, srv *mcp.Server, t *mcp.Tool, h func(context.Context, caller, In) (Out, error)) {
+	// ChatGPT reads here that a tool needs the user to be signed in.
+	t.Meta = mcp.Meta{"securitySchemes": []map[string]any{{"type": "oauth2", "scopes": []string{scopeTodos}}}}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		var zero Out
 		if req.Extra == nil || req.Extra.TokenInfo == nil {
