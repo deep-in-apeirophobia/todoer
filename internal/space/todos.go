@@ -84,30 +84,55 @@ func (b *book) nextPosition(day store.Date) int64 {
 	return p + 1
 }
 
-func (s *Space) Carry(ctx context.Context, u store.User) error {
+func (s *Space) Tidy(ctx context.Context, u store.User) error {
 	return s.use(ctx, u.DID, func(ctx context.Context, b *book) error {
-		today := u.TodayAt(s.now())
-		var kept []store.Record
-		for _, t := range b.todos {
-			if t.Keep && !t.Done && t.DeletedAt == nil && t.Day != "" && t.Day < today {
-				kept = append(kept, t)
-			}
+		changed := map[int64]store.Record{}
+		for _, t := range b.carry(u.TodayAt(s.now())) {
+			changed[t.ID] = t
 		}
-		if len(kept) == 0 {
+		var ps store.ProjectColors
+		for id, t := range b.todos {
+			if t.Project == "" || t.Color != 0 {
+				continue
+			}
+			if ps == nil {
+				ps = b.projects()
+				for _, p := range ps {
+					ps.Pick(p.Name) // in the order they appeared
+				}
+			}
+			if c, ok := changed[id]; ok {
+				t = c
+			}
+			t.Color = ps.Pick(t.Project)
+			changed[id] = t
+		}
+		if len(changed) == 0 {
 			return nil
 		}
-		slices.SortFunc(kept, func(x, y store.Record) int { return cmp.Or(cmp.Compare(x.Day, y.Day), byPosition(x, y)) })
-		first := int64(1)
-		for _, t := range b.todos {
-			if t.Day == today {
-				first = min(first, t.Position)
-			}
-		}
-		for i := range kept {
-			kept[i].Day, kept[i].Position = today, first-int64(len(kept)-i)
-		}
-		return s.save(ctx, b, u.DID, kept, nil)
+		return s.save(ctx, b, u.DID, slices.Collect(maps.Values(changed)), nil)
 	})
+}
+
+// carry returns the todos to keep, moved from past days to the top of today's
+// list.
+func (b *book) carry(today store.Date) (kept []store.Record) {
+	for _, t := range b.todos {
+		if t.Keep && !t.Done && t.DeletedAt == nil && t.Day != "" && t.Day < today {
+			kept = append(kept, t)
+		}
+	}
+	slices.SortFunc(kept, func(x, y store.Record) int { return cmp.Or(cmp.Compare(x.Day, y.Day), byPosition(x, y)) })
+	first := int64(1)
+	for _, t := range b.todos {
+		if t.Day == today {
+			first = min(first, t.Position)
+		}
+	}
+	for i := range kept {
+		kept[i].Day, kept[i].Position = today, first-int64(len(kept)-i)
+	}
+	return kept
 }
 
 func (s *Space) OnToday(ctx context.Context, u store.User) (ts []store.Todo, err error) {
@@ -179,30 +204,32 @@ func (s *Space) Counts(ctx context.Context, u store.User) (c store.Counts, err e
 
 func (s *Space) Projects(ctx context.Context, u store.User) (ps []store.Project, err error) {
 	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
-		first, last := map[string]int64{}, map[string]int64{}
-		for _, t := range b.todos {
-			if t.Project == "" {
-				continue
-			}
-			if id, seen := first[t.Project]; !seen || t.ID < id {
-				first[t.Project] = t.ID
-			}
-			if t.DeletedAt == nil {
-				last[t.Project] = max(last[t.Project], t.ID)
-			}
-		}
-		names := slices.SortedFunc(maps.Keys(first), func(x, y string) int { return cmp.Compare(first[x], first[y]) })
-		ps = []store.Project{}
-		for i, name := range names {
-			if last[name] != 0 {
-				ps = append(ps, store.Project{Name: name, Color: i % store.Colors})
-			}
-		}
-		slices.SortFunc(ps, func(x, y store.Project) int { return cmp.Compare(last[y.Name], last[x.Name]) })
-		ps = ps[:min(len(ps), 100)]
+		ps = b.projects().InUse()
 		return nil
 	})
 	return ps, err
+}
+
+func (b *book) projects() (ps store.ProjectColors) {
+	at := map[string]int{}
+	for _, t := range slices.SortedFunc(maps.Values(b.todos), cmpID) {
+		if t.Project == "" {
+			continue
+		}
+		i, known := at[t.Project]
+		if !known {
+			i = len(ps)
+			at[t.Project] = i
+			ps = append(ps, store.ProjectColor{Name: t.Project})
+		}
+		if ps[i].Color == 0 {
+			ps[i].Color = t.Color
+		}
+		if t.DeletedAt == nil {
+			ps[i].Last = t.ID
+		}
+	}
+	return ps
 }
 
 func (s *Space) Add(ctx context.Context, u store.User, n store.NewTodo) (t store.Todo, added bool, err error) {
@@ -230,6 +257,10 @@ func (s *Space) Add(ctx context.Context, u store.User, n store.NewTodo) (t store
 			r.Day = u.TodayAt(now)
 		}
 		r.Position = b.nextPosition(r.Day)
+		if r.Project != "" {
+			ps := b.projects()
+			r.Color = ps.Pick(r.Project)
+		}
 		for i, title := range n.Subitems {
 			r.Subitems = append(r.Subitems, store.Subitem{ID: id + 1 + int64(i), Title: title})
 		}
@@ -279,7 +310,13 @@ func (s *Space) Update(ctx context.Context, u store.User, id int64, p store.Patc
 		set(&t.Notes, p.Notes)
 		set(&t.Urgent, p.Urgent)
 		set(&t.Keep, p.Keep)
-		set(&t.Project, p.Project)
+		if p.Project != nil && *p.Project != t.Project {
+			t.Project, t.Color = *p.Project, 0
+			if t.Project != "" {
+				ps := b.projects()
+				t.Color = ps.Pick(t.Project)
+			}
+		}
 		set(&t.SourceURL, p.SourceURL)
 		set(&t.Deadline, p.Deadline)
 		if p.Done != nil && *p.Done != t.Done {

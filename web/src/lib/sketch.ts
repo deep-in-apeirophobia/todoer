@@ -64,6 +64,24 @@ export function box(r: Rand, x: number, y: number, w: number, h: number, loose =
 	return d;
 }
 
+/** A highlighter pulled once across a word: a band, not quite level, with
+ *  the slanted ends a chisel tip leaves. */
+export function swipe(r: Rand, w: number, h: number): string {
+	const tilt = jitter(r, Math.min(1, h * 0.04));
+	const lean = 1.5 + r() * 2;
+	const top = h * 0.08 + r();
+	const bottom = h * 0.94 - r();
+	const left = r() * 1.5;
+	const right = w - r() * 1.5;
+	return (
+		`M${n(left + lean)} ${n(top - tilt)}` +
+		to(r, left + lean, top - tilt, right, top + tilt, 0.5) +
+		`L${n(right - lean)} ${n(bottom + tilt)}` +
+		to(r, right - lean, bottom + tilt, left, bottom - tilt, 0.5) +
+		"Z"
+	);
+}
+
 /** A ring around something, going round a bit more than once. */
 export function ring(r: Rand, cx: number, cy: number, rx: number, ry: number): string {
 	const start = -2.4 + jitter(r, 0.3);

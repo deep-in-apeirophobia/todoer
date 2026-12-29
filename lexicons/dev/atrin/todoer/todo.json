@@ -21,6 +21,7 @@
           "notes": { "type": "string", "maxGraphemes": 10000, "maxLength": 100000 },
           "deadline": { "type": "string", "description": "YYYY-MM-DD" },
           "project": { "type": "string" },
+          "projectColor": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Color of the project, the same on all its todos." },
           "subitems": { "type": "array", "maxLength": 100, "items": { "type": "ref", "ref": "#subitem" } },
           "source": { "type": "string", "description": "Channel it came from, such as email or slack." },
           "sourceRef": { "type": "string", "description": "ID of the message in that channel. Used once per source." },

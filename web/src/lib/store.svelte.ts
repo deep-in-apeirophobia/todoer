@@ -27,6 +27,11 @@ export const app = $state({
 	open: null as number | null,
 });
 
+// A project's highlighter, by its name. The server knows the hundred most
+// recent projects; an older one has none.
+const colors = $derived(new Map(app.state?.projects.map((p) => [p.name, p.color])));
+export const colorOf = (project: string): number | undefined => colors.get(project);
+
 const PAGE = 14;
 const MOST = 60; // the server's limit for one request
 

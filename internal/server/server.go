@@ -431,7 +431,7 @@ func (s *server) withTodos(ctx context.Context, c caller) (_ caller, release fun
 	if err != nil {
 		return c, nil, err
 	}
-	if err := c.todos.Carry(ctx, c.User); err != nil {
+	if err := c.todos.Tidy(ctx, c.User); err != nil {
 		release()
 		return c, nil, err
 	}

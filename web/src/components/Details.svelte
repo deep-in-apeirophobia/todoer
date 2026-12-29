@@ -1,15 +1,16 @@
 <script lang="ts">
 	// What is inside a todo: steps, notes, and the optional things.
-	import type { Todo } from "../lib/api";
-	import { addStep, edit, editStep, keyOf, remove, removeStep } from "../lib/store.svelte";
+	import type { Project, Todo } from "../lib/api";
+	import { addStep, colorOf, edit, editStep, keyOf, remove, removeStep } from "../lib/store.svelte";
 	import Check from "./Check.svelte";
+	import Highlight from "./Highlight.svelte";
 	import Mark from "./Mark.svelte";
 	import Writing from "./Writing.svelte";
 
 	interface Props {
 		todo: Todo;
 		mode: "today" | "inbox" | "past";
-		projects: string[];
+		projects: Project[];
 		onclose: () => void;
 	}
 	let { todo, mode, projects, onclose }: Props = $props();
@@ -21,6 +22,12 @@
 			.join(", "),
 	);
 	const uid = $props.id();
+
+	// What is in the project field, while it is being typed too: a name the
+	// server knows is highlighted as soon as it is whole, and a new one once
+	// the server has answered with its color.
+	let named = $derived(todo.project);
+	const color = $derived(colorOf(named.trim()));
 </script>
 
 <div class="details">
@@ -127,22 +134,30 @@
 			</span>
 			<span class="field">
 				<label for="{uid}-project">Project</label>
-				<input
-					id="{uid}-project"
-					type="text"
-					dir="auto"
-					list="{uid}-projects"
-					maxlength="80"
-					placeholder="none"
-					autocomplete="off"
-					autocapitalize="off"
-					value={todo.project}
-					onchange={(e) => edit(todo.id, { project: e.currentTarget.value.trim() })}
-					onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-				/>
+				<span class="named" data-hl={color}>
+					<!-- The same words under the field, as wide as they are written,
+					     for the highlighter to cover. -->
+					<span class="under" dir="auto" aria-hidden="true">
+						<span class="word"><span>{named}</span><Highlight {color} seed={keyOf(todo.id)} /></span>
+					</span>
+					<input
+						id="{uid}-project"
+						type="text"
+						dir="auto"
+						list="{uid}-projects"
+						maxlength="80"
+						placeholder="none"
+						autocomplete="off"
+						autocapitalize="off"
+						value={todo.project}
+						oninput={(e) => (named = e.currentTarget.value)}
+						onchange={(e) => edit(todo.id, { project: e.currentTarget.value.trim() })}
+						onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+					/>
+				</span>
 				<datalist id="{uid}-projects">
-					{#each projects as p (p)}
-						<option value={p}></option>
+					{#each projects as p (p.name)}
+						<option value={p.name}></option>
 					{/each}
 				</datalist>
 			</span>
@@ -262,7 +277,36 @@
 		font: inherit;
 	}
 	.field input[type="text"] {
+		position: relative;
 		width: 9em;
+	}
+	.named {
+		display: inline-flex;
+	}
+	.named[data-hl] input {
+		color: var(--hl-ink);
+	}
+	.under {
+		position: absolute;
+		inset: 0;
+		display: block;
+		padding: 0 2px;
+		line-height: 32px;
+		white-space: pre;
+	}
+	.word {
+		position: relative;
+		display: inline-block;
+		max-width: calc(100% + 10px);
+		margin: 0 -5px;
+		padding: 0 5px;
+		line-height: 24px;
+		vertical-align: middle;
+	}
+	.word > span {
+		display: block;
+		overflow: hidden;
+		visibility: hidden;
 	}
 	.field input.unset {
 		color: var(--pencil);

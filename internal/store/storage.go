@@ -29,7 +29,9 @@ var ErrSignInAgain = errors.New("Bluesky ended this app's access, so the user ha
 
 // Todos is a user's lists, wherever they are kept.
 type Todos interface {
-	Carry(ctx context.Context, u User) error
+	// Tidy brings the lists up to date with the calendar, and colors projects.
+	// It runs before anything else.
+	Tidy(ctx context.Context, u User) error
 	OnToday(ctx context.Context, u User) ([]Todo, error)
 	InInbox(ctx context.Context, u User) ([]Todo, error)
 	Past(ctx context.Context, u User, before Date, n int) ([]Day, error)
@@ -54,6 +56,7 @@ type Record struct {
 	Todo
 	Position  int64
 	SourceRef string
+	Color     int // of the project, see ProjectColor
 	DeletedAt *time.Time
 }
 
@@ -83,10 +86,10 @@ func (s *Store) SpaceIsClean(ctx context.Context, did string) error {
 // Export returns everything a user has here, deleted todos included, oldest
 // first.
 func (s *Store) Export(ctx context.Context, u User) ([]Record, error) {
-	rows, _ := s.db.Query(ctx, `SELECT `+todoColumns+`, t.position, t.source_ref, t.deleted_at FROM todos t WHERE t.did = $1 ORDER BY t.id`, u.DID)
+	rows, _ := s.db.Query(ctx, `SELECT `+todoColumns+`, t.position, t.source_ref, t.deleted_at, t.color FROM todos t WHERE t.did = $1 ORDER BY t.id`, u.DID)
 	return pgx.AppendRows([]Record{}, rows, func(r pgx.CollectableRow) (t Record, err error) {
 		err = r.Scan(&t.ID, &t.Day, &t.Title, &t.Notes, &t.Urgent, &t.Keep, &t.Done, &t.DoneAt, &t.Deadline, &t.Project,
-			&t.Source, &t.SourceURL, &t.AddedBy, &t.CreatedAt, &t.Subitems, &t.Position, &t.SourceRef, &t.DeletedAt)
+			&t.Source, &t.SourceURL, &t.AddedBy, &t.CreatedAt, &t.Subitems, &t.Position, &t.SourceRef, &t.DeletedAt, &t.Color)
 		return t, err
 	})
 }
@@ -112,10 +115,10 @@ func (s *Store) MoveHere(ctx context.Context, u User, recs []Record) error {
 		for _, r := range recs {
 			var id int64
 			if err := tx.QueryRow(ctx, `INSERT INTO todos (did, day, position, title, notes, urgent, deadline, project,
-					source, source_ref, source_url, added_by, done_at, created_at, deleted_at, keep)
-				VALUES ($1, nullif($2, '')::date, $3, $4, $5, $6, nullif($7, '')::date, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+					source, source_ref, source_url, added_by, done_at, created_at, deleted_at, keep, color)
+				VALUES ($1, nullif($2, '')::date, $3, $4, $5, $6, nullif($7, '')::date, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 				RETURNING id`, u.DID, string(r.Day), r.Position, r.Title, r.Notes, r.Urgent, string(r.Deadline), r.Project,
-				r.Source, r.SourceRef, r.SourceURL, r.AddedBy, r.DoneAt, r.CreatedAt, r.DeletedAt, r.Keep).Scan(&id); err != nil {
+				r.Source, r.SourceRef, r.SourceURL, r.AddedBy, r.DoneAt, r.CreatedAt, r.DeletedAt, r.Keep, r.Color).Scan(&id); err != nil {
 				return err
 			}
 			for i, sub := range r.Subitems {

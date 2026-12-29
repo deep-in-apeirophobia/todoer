@@ -1,13 +1,16 @@
 <script lang="ts">
-	// Where the todos are kept, and the agents that add to them.
+	// Where the todos are kept, a copy of them to download, and the agents
+	// that add to them.
 	import { onMount } from "svelte";
 	import Agents from "../components/Agents.svelte";
 	import Mark from "../components/Mark.svelte";
 	import Stroke from "../components/Stroke.svelte";
 	import type { Storage } from "../lib/api";
+	import { ApiError } from "../lib/api";
+	import { download } from "../lib/download";
 	import { arrive } from "../lib/motion";
 	import { ring, seeded, tick } from "../lib/sketch";
-	import { app } from "../lib/store.svelte";
+	import { app, signedOut, told } from "../lib/store.svelte";
 
 	const places: { id: Storage; name: string; short: string; about: string; move: string }[] = [
 		{
@@ -73,6 +76,41 @@
 		window.addEventListener("pageshow", back);
 		return () => window.removeEventListener("pageshow", back);
 	});
+
+	// --- A copy to keep ---
+
+	type Format = "json" | "csv";
+	const files: { format: Format; name: string; about: string }[] = [
+		{ format: "json", name: "JSON", about: "The complete copy." },
+		{ format: "csv", name: "CSV", about: "Opens in a spreadsheet." },
+	];
+	/** The file being fetched. */
+	let getting = $state<Format | null>(null);
+	/** It is taking long enough to say so. */
+	let slow = $state(false);
+	let saved = $state("");
+	let refused = $state("");
+
+	async function get(format: Format) {
+		if (getting) return;
+		getting = format;
+		saved = refused = "";
+		const wait = setTimeout(() => (slow = true), 300);
+		try {
+			saved = await download(format);
+		} catch (err) {
+			if (!signedOut(err)) {
+				refused =
+					told(err) ||
+					(err instanceof ApiError
+						? "That did not work. Try again in a moment."
+						: "Could not reach the server. Try again in a moment.");
+			}
+		}
+		clearTimeout(wait);
+		slow = false;
+		getting = null;
+	}
 
 	const circle = (seed: number) => ring(seeded(seed), 12, 12, 8.6, 8.4);
 	const dot = (seed: number) => ring(seeded(seed), 12, 12, 2.6, 2.5);
@@ -158,6 +196,45 @@
 	</div>
 
 	<p class="same">Agents work the same either way.</p>
+</section>
+
+<section>
+	<h2 class="part" id="copy">Download your todos<Stroke seed={12} /></h2>
+	<p class="what">Every todo in one file, past days included.</p>
+	<ul class="files">
+		{#each files as f (f.format)}
+			<li class={{ away: getting && getting !== f.format }}>
+				<button
+					type="button"
+					class="file"
+					aria-disabled={!!getting}
+					aria-describedby="about-{f.format}"
+					onclick={() => get(f.format)}
+				>
+					<Mark name="down" /><span class="sr">Download as </span><span class="kind">{f.name}</span>
+				</button>
+				<span class="about" id="about-{f.format}">
+					{#if slow && getting === f.format}
+						Getting your todos<span class="dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>
+					{:else}
+						{f.about}
+					{/if}
+				</span>
+			</li>
+		{/each}
+	</ul>
+	<div aria-live="polite">
+		{#if refused}
+			<p class="result error" role="alert" in:arrive>
+				<span>Nothing was downloaded. {refused}</span>
+			</p>
+		{:else if saved}
+			<p class="result" in:arrive>
+				<svg viewBox="0 0 22 20" width="22" height="20" aria-hidden="true"><path d={yes} pathLength="1" /></svg>
+				<span>Downloaded <span class="filename">{saved}</span>.</span>
+			</p>
+		{/if}
+	</div>
 </section>
 
 <section>
@@ -269,6 +346,62 @@
 	}
 	.same {
 		margin: 16px 0 0;
+	}
+
+	.what {
+		max-width: 31em;
+		margin: 0 0 4px;
+	}
+	.files {
+		margin: 0 0 0 -10px;
+		padding: 0;
+		list-style: none;
+	}
+	.files li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0 6px;
+		transition: opacity 0.15s;
+	}
+	.files .away {
+		opacity: 0.5;
+	}
+	.file {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 6.2em;
+		min-height: 44px;
+		padding: 0 10px;
+		border-radius: 10px;
+		font-weight: 500;
+	}
+	.file[aria-disabled="true"] {
+		cursor: default;
+	}
+	.kind {
+		text-decoration: underline;
+		text-decoration-thickness: 1.5px;
+		text-underline-offset: 3px;
+		text-decoration-color: var(--rule);
+		transition: text-decoration-color 0.15s;
+	}
+	.file:not([aria-disabled="true"]):hover .kind {
+		text-decoration-color: currentColor;
+	}
+	.file :global(.mark) {
+		transition: transform 0.18s;
+	}
+	.file:not([aria-disabled="true"]):hover :global(.mark),
+	.file:not([aria-disabled="true"]):active :global(.mark) {
+		transform: translateY(2px);
+	}
+	.files + div .result {
+		margin: 8px 0 0;
+	}
+	.filename {
+		overflow-wrap: anywhere;
 	}
 
 	.move {

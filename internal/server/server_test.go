@@ -384,6 +384,7 @@ func TestProjectColors(t *testing.T) { onBoth(t, alice, projectColors) }
 
 func projectColors(t *testing.T, a *app) {
 	c := a.signedIn(alice)
+	old := c.add(m{"title": "x"})
 	first := c.add(m{"title": "x", "project": "p0"})
 	for i := 1; i < 10; i++ {
 		c.add(m{"title": "x", "project": fmt.Sprint("p", i)})
@@ -392,13 +393,27 @@ func projectColors(t *testing.T, a *app) {
 	c.add(m{"title": "x", "project": "p3"})
 	// p3 is the latest; p0 is gone, but has had its color.
 	want := "p3:3 p9:1 p8:0 p7:7 p6:6 p5:5 p4:4 p2:2 p1:1"
-	var got []string
-	for _, p := range c.state().Projects {
-		got = append(got, fmt.Sprintf("%s:%d", p.Name, p.Color))
+	check := func(want string) {
+		t.Helper()
+		var got []string
+		for _, p := range c.state().Projects {
+			got = append(got, fmt.Sprintf("%s:%d", p.Name, p.Color))
+		}
+		if s := strings.Join(got, " "); s != want {
+			t.Fatalf("%s, want %s", s, want)
+		}
 	}
-	if s := strings.Join(got, " "); s != want {
-		t.Fatalf("%s, want %s", s, want)
+	check(want)
+	// Projects on older todos leave the others as they are.
+	set := func(project, want string) {
+		t.Helper()
+		c.call("PATCH", fmt.Sprintf("/api/todos/%d", old.ID), m{"project": project}, nil, 200)
+		check(want)
 	}
+	set("p5", want)
+	set("new", want+" new:0") // the color p0 left behind
+	set("p0", want+" p0:0")
+	set("", want)
 }
 
 func TestExport(t *testing.T) { onBoth(t, alice, export) }

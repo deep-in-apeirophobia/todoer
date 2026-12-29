@@ -92,9 +92,8 @@ type Day struct {
 	Todos []Todo `json:"todos"`
 }
 
-// Project is a name todos are grouped under. Colors are given out in the order
-// in which projects first appeared, deleted todos included, so a project keeps
-// its color, and the first few all differ.
+// Project is a name todos are grouped under. Its color is stored with its
+// todos, so it never changes.
 type Project struct {
 	Name  string `json:"name"`
 	Color int    `json:"color"` // 0 to Colors-1
@@ -149,10 +148,17 @@ func one(ctx context.Context, q querier, did string, id int64) (Todo, error) {
 	return ts[0], nil
 }
 
-// Carry takes the todos to keep, and that are not done, from past days to the
-// top of today's list. It runs before anything else looks at the lists, so
-// nobody sees them on a day that is over.
-func (s *Store) Carry(ctx context.Context, u User) error {
+// Tidy runs before anything else looks at the lists.
+func (s *Store) Tidy(ctx context.Context, u User) error {
+	if err := s.carry(ctx, u); err != nil {
+		return err
+	}
+	return s.color(ctx, u)
+}
+
+// carry takes the todos to keep, and that are not done, from past days to the
+// top of today's list, so that nobody sees them on a day that is over.
+func (s *Store) carry(ctx context.Context, u User) error {
 	_, err := s.db.Exec(ctx, `UPDATE todos t SET day = $2, position = o.n FROM (
 			SELECT id, (SELECT coalesce(min(position), 1) FROM todos WHERE did = $1 AND day = $2)
 				- row_number() OVER (ORDER BY day DESC, position DESC, id DESC) AS n
@@ -209,14 +215,45 @@ func (s *Store) Counts(ctx context.Context, u User) (c Counts, err error) {
 
 // Projects lists the projects in use, most recent first.
 func (s *Store) Projects(ctx context.Context, u User) ([]Project, error) {
-	rows, _ := s.db.Query(ctx, `SELECT project, color FROM (
-			SELECT project, (row_number() OVER (ORDER BY min(id)) - 1) % $2 AS color,
-				max(id) FILTER (WHERE deleted_at IS NULL) AS last
-			FROM todos WHERE did = $1 AND project <> '' GROUP BY project) p
-		WHERE last IS NOT NULL ORDER BY last DESC LIMIT 100`, u.DID, Colors)
-	return pgx.AppendRows([]Project{}, rows, func(r pgx.CollectableRow) (p Project, err error) {
-		err = r.Scan(&p.Name, &p.Color)
+	ps, err := projects(ctx, s.db, u)
+	if err != nil {
+		return nil, err
+	}
+	return ps.InUse(), nil
+}
+
+func projects(ctx context.Context, q querier, u User) (ps ProjectColors, err error) {
+	rows, _ := q.Query(ctx, `SELECT project, coalesce((array_agg(color ORDER BY id) FILTER (WHERE color > 0))[1], 0),
+			coalesce(max(id) FILTER (WHERE deleted_at IS NULL), 0)
+		FROM todos WHERE did = $1 AND project <> '' GROUP BY project ORDER BY min(id)`, u.DID)
+	return pgx.AppendRows(ps, rows, func(r pgx.CollectableRow) (p ProjectColor, err error) {
+		err = r.Scan(&p.Name, &p.Color, &p.Last)
 		return p, err
+	})
+}
+
+// color gives a color to todos whose project is new to them.
+func (s *Store) color(ctx context.Context, u User) error {
+	var needed bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM todos WHERE did = $1 AND project <> '' AND color = 0)`, u.DID).
+		Scan(&needed); err != nil || !needed {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockUser(ctx, tx, u); err != nil {
+			return err
+		}
+		ps, err := projects(ctx, tx, u)
+		if err != nil {
+			return err
+		}
+		for _, p := range ps {
+			if _, err := tx.Exec(ctx, `UPDATE todos SET color = $3 WHERE did = $1 AND project = $2 AND color = 0`,
+				u.DID, p.Name, ps.Pick(p.Name)); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -313,7 +350,7 @@ func (s *Store) Update(ctx context.Context, u User, id int64, p Patch) (t Todo, 
 		}
 		if _, err := tx.Exec(ctx, `UPDATE todos SET
 				title = coalesce($3, title), notes = coalesce($4, notes), urgent = coalesce($5, urgent),
-				project = coalesce($6, project), source_url = coalesce($7, source_url),
+				color = CASE WHEN $6 <> project THEN 0 ELSE color END, project = coalesce($6, project), source_url = coalesce($7, source_url),
 				deadline = CASE WHEN $8::text IS NULL THEN deadline ELSE nullif($8, '')::date END,
 				keep = coalesce($11, keep),
 				done_at = CASE WHEN $9::boolean IS NULL THEN done_at WHEN $9 THEN coalesce(done_at, $10) END

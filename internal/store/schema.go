@@ -91,6 +91,10 @@ CREATE TABLE server_keys (
 -- Todos that go along to the next day until they are done.
 ALTER TABLE todos ADD COLUMN keep boolean NOT NULL DEFAULT false;
 CREATE INDEX todos_keep ON todos (did) WHERE keep AND done_at IS NULL;
+`, `
+-- The color of the todo's project, 1 and up. 0: none, or not given out yet.
+ALTER TABLE todos ADD COLUMN color smallint NOT NULL DEFAULT 0;
+CREATE INDEX todos_uncolored ON todos (did) WHERE project <> '' AND color = 0;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

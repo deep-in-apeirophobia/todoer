@@ -4,9 +4,10 @@
 	import type { Todo } from "../lib/api";
 	import { due, dueOn } from "../lib/dates";
 	import { ms } from "../lib/motion";
-	import { app, edit, keyOf, remove, setDone, toToday } from "../lib/store.svelte";
+	import { app, colorOf, edit, keyOf, remove, setDone, toToday } from "../lib/store.svelte";
 	import Check from "./Check.svelte";
 	import Details from "./Details.svelte";
+	import Highlight from "./Highlight.svelte";
 	import Mark from "./Mark.svelte";
 	import Writing from "./Writing.svelte";
 
@@ -35,6 +36,7 @@
 	const stepsDone = $derived(todo.subitems.filter((s) => s.done).length);
 	// A past todo with nothing inside has nothing to open.
 	const opens = $derived(mode !== "past" || !!(steps || todo.notes || todo.source || todo.added_by || todo.source_url));
+	const color = $derived(colorOf(todo.project));
 	const kept = $derived(todo.keep && !todo.done);
 	const hasMeta = $derived(!!(when || kept || todo.project || steps || todo.notes || (mode === "inbox" && todo.added_by)));
 
@@ -78,7 +80,9 @@
 			<p class="meta">
 				{#if when}<span class={{ late: when.late, soon: when.soon }}>{when.text}</span>{/if}
 				{#if kept}<span>until done</span>{/if}
-				{#if todo.project}<span dir="auto">{todo.project}</span>{/if}
+				{#if todo.project}
+					<span><span class="project" dir="auto" data-hl={color}>{todo.project}<Highlight {color} seed={key} /></span></span>
+				{/if}
 				{#if steps}<span>{stepsDone} of {steps}</span>{/if}
 				{#if todo.notes && mode !== "inbox"}<span>note</span>{/if}
 				{#if mode === "inbox" && todo.added_by}<span>from {todo.added_by}</span>{/if}
@@ -201,6 +205,12 @@
 		margin: 0 0.5em;
 		color: var(--pencil);
 		font-weight: 400;
+	}
+	/* Room for the highlighter to run a little past the word. */
+	.project {
+		display: inline-block;
+		max-width: 100%;
+		padding: 0 5px;
 	}
 	.meta .late {
 		color: var(--red);

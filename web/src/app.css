@@ -14,6 +14,19 @@
 	--lift: 0 1px 2px rgb(20 28 70 / 0.1), 0 10px 28px rgb(20 28 70 / 0.16);
 	--slip: #fff3a8;
 	--slip-ink: #2b2a16;
+	/* Eight highlighters for the projects, in the order the server hands them
+	   out. None is the red pen or the ballpoint, and they differ in lightness
+	   as well as in hue, for eyes that do not tell every hue apart. What is
+	   highlighted is written in a soft black, so it reads on all of them. */
+	--hl-0: #ffe763;
+	--hl-1: #9ddcff;
+	--hl-2: #ffa8d6;
+	--hl-3: #9bdc84;
+	--hl-4: #fba155;
+	--hl-5: #a093ee;
+	--hl-6: #d9dce2;
+	--hl-7: #3fb59f;
+	--hl-ink: #2a2c30;
 
 	--hand: "Playpen Sans", "Playpen Sans Arabic", system-ui, sans-serif;
 	--typed: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
@@ -30,6 +43,40 @@
 		--lift: 0 1px 2px rgb(0 0 0 / 0.5), 0 12px 30px rgb(0 0 0 / 0.55);
 		--slip: #efe08c;
 		--slip-ink: #23220f;
+		/* On black paper a highlighter is a dim band, and the name is written
+		   in a gel pen of its color. */
+		--hl-0: #57502e;
+		--hl-1: #374c5c;
+		--hl-2: #553c4d;
+		--hl-3: #384e36;
+		--hl-4: #4b3a2a;
+		--hl-5: #403e5c;
+		--hl-6: #43464c;
+		--hl-7: #1f433f;
+	}
+	[data-hl="0"] {
+		--hl-ink: #ffe45c;
+	}
+	[data-hl="1"] {
+		--hl-ink: #8fd6ff;
+	}
+	[data-hl="2"] {
+		--hl-ink: #ffa3d3;
+	}
+	[data-hl="3"] {
+		--hl-ink: #93dd7a;
+	}
+	[data-hl="4"] {
+		--hl-ink: #e89a4c;
+	}
+	[data-hl="5"] {
+		--hl-ink: #b9adff;
+	}
+	[data-hl="6"] {
+		--hl-ink: #cfd3da;
+	}
+	[data-hl="7"] {
+		--hl-ink: #45c4ac;
 	}
 }
 
@@ -221,6 +268,37 @@ input[type="text"]:focus-visible {
 
 .blank {
 	color: var(--pencil);
+}
+
+/* A project's name, with its highlighter over it (Highlight.svelte). */
+[data-hl] {
+	position: relative;
+	z-index: 0;
+	color: var(--hl-ink);
+}
+[data-hl="0"] {
+	--hl: var(--hl-0);
+}
+[data-hl="1"] {
+	--hl: var(--hl-1);
+}
+[data-hl="2"] {
+	--hl: var(--hl-2);
+}
+[data-hl="3"] {
+	--hl: var(--hl-3);
+}
+[data-hl="4"] {
+	--hl: var(--hl-4);
+}
+[data-hl="5"] {
+	--hl: var(--hl-5);
+}
+[data-hl="6"] {
+	--hl: var(--hl-6);
+}
+[data-hl="7"] {
+	--hl: var(--hl-7);
 }
 
 /* Something went wrong and nothing can wait for it: the red pen. */
