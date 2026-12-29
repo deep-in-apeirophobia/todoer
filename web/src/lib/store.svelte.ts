@@ -1,0 +1,462 @@
+// What the pages show, and every way to change it. A change is made here
+// first and sent after; if the server refuses, it is taken back and said.
+
+import { ApiError, api, onChange, type Day, type Patch, type State, type Subitem, type Todo } from "./api";
+import { localDay } from "./dates";
+import { go, router } from "./router.svelte";
+
+export interface Toast {
+	id: number;
+	text: string;
+	undo?: () => void;
+}
+
+export const app = $state({
+	state: null as State | null,
+	inbox: null as Todo[] | null,
+	past: null as Day[] | null,
+	/** There are no days older than the ones in past. */
+	pastEnd: false,
+	/** The server cannot be reached. */
+	down: false,
+	toast: null as Toast | null,
+	/** Key of the todo that is open, if one is. */
+	open: null as number | null,
+});
+
+const PAGE = 14;
+const MOST = 60; // the server's limit for one request
+
+// --- Keys ---
+// A todo typed here is shown before the server has given it an ID. It keeps
+// the key it was first shown with, so that its row is never built twice.
+
+const alias = new Map<number, number>();
+const born = new Map<number, Promise<number>>();
+let temp = -1;
+
+export const keyOf = (id: number) => alias.get(id) ?? id;
+
+class Gone extends Error {}
+
+/** The server's ID, waiting for it if the thing is still on its way there. */
+const real = (id: number): Promise<number> => (id > 0 ? Promise.resolve(id) : (born.get(id) ?? Promise.reject(new Gone())));
+
+function bear<T extends { id: number }>(id: number, made: Promise<T | undefined>) {
+	const p = made.then((t) => {
+		if (!t) throw new Gone();
+		alias.set(t.id, id);
+		return t.id;
+	});
+	p.catch(() => {});
+	born.set(id, p);
+}
+
+// --- Reading ---
+// A change anywhere marks what is shown as stale. It is read again once
+// nothing is being sent, dragged or held, so the page never jumps back to an
+// older answer.
+
+let pending = 0;
+let holds = 0;
+let stale = false;
+let writes = 0;
+let run = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+/** Keeps the lists as they are until the returned function is called. */
+export function hold(): () => void {
+	holds++;
+	let held = true;
+	return () => {
+		if (!held) return;
+		held = false;
+		holds--;
+		settle();
+	};
+}
+
+/** Something may have changed: read again when it is safe to. */
+export function touch() {
+	stale = true;
+	settle();
+}
+
+function settle(wait = 60) {
+	if (!stale || pending || holds) return;
+	clearTimeout(timer);
+	timer = setTimeout(refresh, wait);
+}
+
+async function refresh() {
+	if (pending || holds || router.path === "/login") return;
+	stale = false;
+	const mine = ++run;
+	const before = writes;
+	try {
+		// The other lists are read when their page is open, and again when it
+		// is opened: until then the last copy is shown.
+		const wantInbox = router.path === "/inbox";
+		const wantPast = router.path === "/past";
+		const days = Math.min(MOST, Math.max(PAGE, app.past?.length ?? 0));
+		const [state, inbox, past] = await Promise.all([
+			api.state(),
+			wantInbox ? api.inbox() : null,
+			wantPast ? api.past("", days) : null,
+		]);
+		if (mine !== run) return;
+		if (before !== writes || pending || holds) return touch();
+		app.down = false;
+		app.state = state;
+		if (inbox) app.inbox = inbox;
+		if (past) {
+			const oldest = past.at(-1)?.day ?? "";
+			const older = past.length === days ? (app.past ?? []).filter((d) => d.day < oldest) : [];
+			if (past.length < days) app.pastEnd = true;
+			app.past = [...past, ...older];
+		}
+	} catch (err) {
+		if (signedOut(err)) return;
+		app.down = true;
+		stale = true;
+		settle(4000);
+	}
+}
+
+/** Loads the next page of older days. */
+export async function older() {
+	const before = app.past?.at(-1)?.day;
+	if (!before || app.pastEnd) return;
+	try {
+		const days = await api.past(before, PAGE);
+		if (days.length < PAGE) app.pastEnd = true;
+		const have = new Set(app.past?.map((d) => d.day));
+		app.past = [...(app.past ?? []), ...days.filter((d) => !have.has(d.day))];
+	} catch (err) {
+		if (!signedOut(err)) say("Could not load older days.");
+	}
+}
+
+/** True if the error means the session is over; the sign-in page follows. */
+export function signedOut(err: unknown): boolean {
+	if (!(err instanceof ApiError) || err.status !== 401) return false;
+	stop();
+	app.state = app.inbox = app.past = null;
+	go("/login", true);
+	return true;
+}
+
+// --- Staying current ---
+
+let started = false;
+let unsubscribe = () => {};
+let lastDay = localDay();
+let clock: ReturnType<typeof setInterval> | undefined;
+
+function listen() {
+	unsubscribe();
+	unsubscribe = onChange(touch);
+}
+
+function onVisible() {
+	if (document.visibilityState !== "visible") return;
+	// A phone may have dropped the stream while the page was away.
+	listen();
+	touch();
+}
+
+export function start() {
+	if (started) return;
+	started = true;
+	listen();
+	document.addEventListener("visibilitychange", onVisible);
+	window.addEventListener("online", touch);
+	// The list belongs to a day: at midnight it is another list.
+	clock = setInterval(() => {
+		const day = localDay();
+		if (day === lastDay) return;
+		lastDay = day;
+		touch();
+	}, 15_000);
+	touch();
+}
+
+function stop() {
+	if (!started) return;
+	started = false;
+	unsubscribe();
+	clearInterval(clock);
+	clearTimeout(timer);
+	document.removeEventListener("visibilitychange", onVisible);
+	window.removeEventListener("online", touch);
+}
+
+// --- Messages ---
+
+let toasts = 0;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function say(text: string, undo?: () => void) {
+	const id = ++toasts;
+	app.toast = { id, text, undo };
+	clearTimeout(toastTimer);
+	toastTimer = setTimeout(() => dismiss(id), undo ? 8000 : 5000);
+}
+
+export function dismiss(id?: number) {
+	if (id === undefined || app.toast?.id === id) app.toast = null;
+}
+
+// --- Writing ---
+
+/** Sends a change that is already on the page. If it fails, undo runs and
+ *  sorry is said. */
+async function write<T>(call: () => Promise<T>, undo: () => void, sorry: string): Promise<T | undefined> {
+	writes++;
+	pending++;
+	try {
+		return await call();
+	} catch (err) {
+		if (err instanceof Gone || signedOut(err)) return undefined;
+		undo();
+		say(sorry);
+		return undefined;
+	} finally {
+		pending--;
+		stale = true;
+		settle();
+	}
+}
+
+type Where = "today" | "inbox" | { day: string };
+
+function listOf(where: Where): Todo[] | undefined {
+	if (where === "today") return app.state?.todos;
+	if (where === "inbox") return app.inbox ?? undefined;
+	return app.past?.find((d) => d.day === where.day)?.todos;
+}
+
+function find(id: number): { todo: Todo; where: Where; index: number } | undefined {
+	const places: [Where, Todo[] | undefined][] = [
+		["today", app.state?.todos],
+		["inbox", app.inbox ?? undefined],
+		...(app.past ?? []).map((d): [Where, Todo[]] => [{ day: d.day }, d.todos]),
+	];
+	for (const [where, list] of places) {
+		const index = list?.findIndex((t) => t.id === id) ?? -1;
+		if (index >= 0) return { todo: list![index], where, index };
+	}
+}
+
+function take(id: number): { todo: Todo; where: Where; index: number } | undefined {
+	const f = find(id);
+	if (!f) return;
+	listOf(f.where)?.splice(f.index, 1);
+	if (f.where === "inbox" && app.state) app.state.counts.inbox--;
+	if (typeof f.where === "object" && app.past) app.past = app.past.filter((d) => d.todos.length > 0);
+	return f;
+}
+
+function put(todo: Todo, where: Where, index: number) {
+	if (find(todo.id)) return;
+	const list = listOf(where);
+	if (!list) return;
+	list.splice(Math.min(index, list.length), 0, todo);
+	if (where === "inbox" && app.state) app.state.counts.inbox++;
+}
+
+const brief = (title: string) => (title.length > 40 ? title.slice(0, 38).trimEnd() + "…" : title);
+
+// Things are added in the order they were typed, one after the other.
+let adding: Promise<unknown> = Promise.resolve();
+function inTurn<T>(call: () => Promise<T>): Promise<T> {
+	const p = adding.then(call, call);
+	adding = p.catch(() => {});
+	return p;
+}
+
+export function add(title: string) {
+	const s = app.state;
+	if (!s) return;
+	const id = temp--;
+	s.todos.push({
+		id,
+		day: s.today,
+		title,
+		notes: "",
+		urgent: false,
+		done: false,
+		done_at: null,
+		deadline: "",
+		project: "",
+		source: "",
+		source_url: "",
+		added_by: "",
+		created_at: new Date().toISOString(),
+		subitems: [],
+	});
+	const made = write(
+		() => inTurn(() => api.add({ title, list: "today" })),
+		() => take(id),
+		`Could not add “${brief(title)}”.`,
+	);
+	bear(id, made);
+	made.then((t) => {
+		const mine = t && app.state?.todos.find((x) => x.id === id);
+		if (mine) Object.assign(mine, { id: t.id, day: t.day, created_at: t.created_at });
+	});
+}
+
+export function setDone(id: number, done: boolean) {
+	const todo = find(id)?.todo;
+	if (!todo) return;
+	const was = { done: todo.done, done_at: todo.done_at };
+	todo.done = done;
+	todo.done_at = done ? new Date().toISOString() : null;
+	write(
+		() => real(id).then((id) => api.update(id, { done })),
+		() => Object.assign(todo, was),
+		done ? "Could not tick that off." : "Could not untick that.",
+	);
+}
+
+export function edit(id: number, patch: Omit<Patch, "list" | "done">) {
+	const todo = find(id)?.todo;
+	if (!todo) return;
+	const was = Object.fromEntries(Object.keys(patch).map((k) => [k, todo[k as keyof Todo]]));
+	Object.assign(todo, patch);
+	write(
+		() => real(id).then((id) => api.update(id, patch)),
+		() => Object.assign(todo, was),
+		"Could not save that change.",
+	);
+}
+
+/** Today's order, as IDs from the top. */
+export function reorder(ids: number[]) {
+	const s = app.state;
+	if (!s) return;
+	const was = s.todos;
+	const by = new Map(was.map((t) => [t.id, t]));
+	s.todos = [...ids.flatMap((id) => by.get(id) ?? []), ...was.filter((t) => !ids.includes(t.id))];
+	write(
+		() => Promise.all(ids.map(real)).then((ids) => api.reorder(ids)),
+		() => {
+			if (app.state) app.state.todos = was;
+		},
+		"Could not save the new order.",
+	);
+}
+
+/** Deletes a todo, or dismisses it from the inbox. Can be undone. */
+export function remove(id: number) {
+	const f = take(id);
+	if (!f) return;
+	const { todo, where, index } = f;
+	if (app.open === keyOf(id)) app.open = null;
+	const gone = write(
+		() => real(id).then((id) => api.remove(id).then(() => id)),
+		() => put(todo, where, index),
+		where === "inbox" ? "Could not dismiss that." : "Could not delete that.",
+	);
+	say(where === "inbox" ? "Dismissed." : "Deleted.", () => {
+		put(todo, where, index);
+		write(
+			() => gone.then((id) => (id ? api.restore(id) : undefined)),
+			() => take(todo.id),
+			"Could not bring that back.",
+		);
+	});
+}
+
+// Keys of the todos that left for today, so that their rows can leave in that
+// direction.
+const sent = new Set<number>();
+export const wasSent = (key: number) => sent.has(key);
+
+/** Moves a todo from the inbox or from a past day to the end of today. */
+export function toToday(id: number) {
+	const s = app.state;
+	if (s) sent.add(keyOf(id));
+	const f = s && take(id);
+	if (!s || !f) return;
+	const { todo, where, index } = f;
+	const was = todo.day;
+	todo.day = s.today;
+	s.todos.push(todo);
+	const moved = write(
+		() => api.update(id, { list: "today" }),
+		() => {
+			take(id);
+			todo.day = was;
+			put(todo, where, index);
+		},
+		"Could not move that to today.",
+	);
+	if (where !== "inbox") return say("Moved to today.");
+	say("Sent to today.", () => {
+		sent.delete(keyOf(id));
+		take(id);
+		todo.day = "";
+		put(todo, "inbox", index);
+		write(
+			() => moved.then(() => api.update(id, { list: "inbox" })),
+			() => {
+				take(id);
+				todo.day = s.today;
+				put(todo, "today", Infinity);
+			},
+			"Could not move that back.",
+		);
+	});
+}
+
+// --- Steps ---
+
+function step(todo: number, id: number): { todo: Todo; sub: Subitem; index: number } | undefined {
+	const t = find(todo)?.todo;
+	const index = t?.subitems.findIndex((s) => s.id === id) ?? -1;
+	if (t && index >= 0) return { todo: t, sub: t.subitems[index], index };
+}
+
+export function addStep(todo: number, title: string) {
+	const t = find(todo)?.todo;
+	if (!t) return;
+	const id = temp--;
+	t.subitems.push({ id, title, done: false });
+	const made = write(
+		() => inTurn(() => real(todo).then((todo) => api.addSubitem(todo, title))),
+		() => {
+			t.subitems = t.subitems.filter((s) => s.id !== id);
+		},
+		`Could not add “${brief(title)}”.`,
+	).then((fresh) => fresh?.subitems.at(-1));
+	bear(id, made);
+	made.then((s) => {
+		const mine = s && t.subitems.find((x) => x.id === id);
+		if (mine) mine.id = s.id;
+	});
+}
+
+export function editStep(todo: number, id: number, patch: { title?: string; done?: boolean }) {
+	const f = step(todo, id);
+	if (!f) return;
+	const was = { title: f.sub.title, done: f.sub.done };
+	Object.assign(f.sub, patch);
+	write(
+		() => real(id).then((id) => api.updateSubitem(id, patch)),
+		() => Object.assign(f.sub, was),
+		"Could not save that change.",
+	);
+}
+
+export function removeStep(todo: number, id: number) {
+	const f = step(todo, id);
+	if (!f) return;
+	f.todo.subitems.splice(f.index, 1);
+	write(
+		() => real(id).then((id) => api.removeSubitem(id)),
+		() => f.todo.subitems.splice(Math.min(f.index, f.todo.subitems.length), 0, f.sub),
+		"Could not remove that step.",
+	);
+}

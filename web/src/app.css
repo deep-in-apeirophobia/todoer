@@ -1,0 +1,225 @@
+/* The notebook: white paper, a blue ballpoint for what is written, a pencil
+   for what is beside it, and a red pen for what cannot wait. At night the
+   paper is black and the pens are gel pens. */
+
+:root {
+	color-scheme: light dark;
+	--paper: #fcfcfa;
+	--paper-up: #ffffff;
+	--ink: #1b2e7a;
+	--pencil: #5f646d;
+	--red: #c0242b;
+	/* Printed lines and underlines: light, but still seen (3:1 on the paper). */
+	--rule: color-mix(in srgb, var(--pencil) 72%, var(--paper));
+	--lift: 0 1px 2px rgb(20 28 70 / 0.1), 0 10px 28px rgb(20 28 70 / 0.16);
+	--slip: #fff3a8;
+	--slip-ink: #2b2a16;
+
+	--hand: "Playpen Sans", "Playpen Sans Arabic", system-ui, sans-serif;
+	--typed: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+	--small: 0.9375rem;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--paper: #15171c;
+		--paper-up: #20232a;
+		--ink: #e3e7f5;
+		--pencil: #a1a6b0;
+		--red: #ff8a80;
+		--lift: 0 1px 2px rgb(0 0 0 / 0.5), 0 12px 30px rgb(0 0 0 / 0.55);
+		--slip: #efe08c;
+		--slip-ink: #23220f;
+	}
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	background: var(--paper);
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+	-webkit-tap-highlight-color: transparent;
+	scrollbar-gutter: stable;
+	/* What is scrolled to or focused stays clear of the line for a new todo,
+	   which sticks to the bottom of the window. */
+	scroll-padding: 16px 0 96px;
+}
+
+body {
+	margin: 0;
+	color: var(--ink);
+	background: var(--paper);
+	font: 400 1.1875rem/1.45 var(--hand);
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+
+/* While a todo is carried nothing gets selected and the page does not pull
+   to refresh. */
+html.carrying {
+	user-select: none;
+	-webkit-user-select: none;
+	overscroll-behavior: none;
+	cursor: grabbing;
+}
+html.carrying * {
+	cursor: grabbing !important;
+}
+
+h1 {
+	margin: 0 0 18px;
+	overflow-wrap: anywhere;
+	font-size: clamp(2.1rem, 9.6vw, 3rem);
+	font-weight: 500;
+	line-height: 1.15;
+	letter-spacing: -0.01em;
+}
+
+/* A heading inside a list: a source, a day. */
+h2 {
+	position: relative;
+	overflow-wrap: anywhere;
+	margin: 0 0 4px;
+	padding-bottom: 2px;
+	font-size: 1.1875rem;
+	font-weight: 600;
+	line-height: 1.5;
+}
+h2 .stroke {
+	color: var(--pencil);
+	opacity: 0.55;
+}
+h2 .n {
+	color: var(--pencil);
+	font-size: var(--small);
+	font-weight: 400;
+}
+
+p {
+	margin: 0 0 1em;
+}
+
+a {
+	color: inherit;
+	text-decoration-line: underline;
+	text-decoration-thickness: 1.5px;
+	text-underline-offset: 3px;
+	text-decoration-color: var(--rule);
+	transition: text-decoration-color 0.15s;
+}
+a:hover {
+	text-decoration-color: currentColor;
+}
+
+button {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	letter-spacing: inherit;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+button:disabled {
+	cursor: default;
+}
+
+:focus-visible {
+	outline: 2px solid var(--ink);
+	outline-offset: 2px;
+	border-radius: 6px;
+}
+
+/* A way somewhere that does not ask for attention. */
+.quiet {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 44px;
+	padding: 0 10px;
+	border-radius: 10px;
+	color: var(--pencil);
+	font-size: var(--small);
+	text-decoration: none;
+	white-space: nowrap;
+	transition: color 0.15s;
+}
+.quiet:hover,
+.quiet:focus-visible {
+	color: var(--ink);
+}
+
+.back {
+	margin: -8px 0 4px -10px;
+}
+
+/* The one thing to press. The box is drawn a little out of true. */
+.primary {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	min-height: 46px;
+	position: relative;
+	padding: 0 18px;
+	border-radius: 8px;
+	font-weight: 500;
+	white-space: nowrap;
+	transition:
+		background-color 0.15s,
+		color 0.15s,
+		transform 0.1s;
+}
+.primary:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.primary:active:not(:disabled) {
+	transform: scale(0.97);
+}
+.primary:disabled {
+	opacity: 0.55;
+}
+
+/* A line to write on. */
+input:not([type]),
+input[type="text"] {
+	min-height: 46px;
+	padding: 4px 0;
+	border: 0;
+	border-bottom: 1.5px solid var(--rule);
+	border-radius: 0;
+	background: none;
+	color: var(--ink);
+	font: inherit;
+}
+input::placeholder {
+	color: var(--pencil);
+	opacity: 1;
+}
+input:not([type]):focus-visible,
+input[type="text"]:focus-visible {
+	outline: 0;
+	border-bottom-color: var(--ink);
+}
+
+.blank {
+	color: var(--pencil);
+}
+
+/* For screen readers only. */
+.sr {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}

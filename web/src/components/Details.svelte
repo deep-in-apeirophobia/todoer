@@ -1,0 +1,287 @@
+<script lang="ts">
+	// What is inside a todo: steps, notes, and the optional things.
+	import type { Todo } from "../lib/api";
+	import { addStep, edit, editStep, keyOf, remove, removeStep } from "../lib/store.svelte";
+	import Check from "./Check.svelte";
+	import Mark from "./Mark.svelte";
+	import Writing from "./Writing.svelte";
+
+	interface Props {
+		todo: Todo;
+		mode: "today" | "inbox" | "past";
+		projects: string[];
+		onclose: () => void;
+	}
+	let { todo, mode, projects, onclose }: Props = $props();
+
+	const fixed = $derived(mode === "past");
+	const from = $derived(
+		[todo.source && `From ${todo.source}`, todo.added_by && `${todo.source ? "added" : "Added"} by ${todo.added_by}`]
+			.filter(Boolean)
+			.join(", "),
+	);
+	const uid = $props.id();
+</script>
+
+<div class="details">
+	{#if todo.subitems.length || !fixed}
+		<ul class="steps">
+			{#each todo.subitems as sub (keyOf(sub.id))}
+				<li class={{ done: sub.done }}>
+					<Check
+						small
+						checked={sub.done}
+						seed={keyOf(sub.id)}
+						label={sub.title}
+						onchange={(done) => editStep(todo.id, sub.id, { done })}
+					/>
+					<div class="step">
+						<Writing
+							text={sub.title}
+							struck={sub.done}
+							seed={keyOf(sub.id)}
+							editable={!fixed}
+							label="Step"
+							onsave={(title) => editStep(todo.id, sub.id, { title })}
+							onempty={() => removeStep(todo.id, sub.id)}
+						/>
+					</div>
+					{#if !fixed}
+						<button
+							type="button"
+							class="icon"
+							aria-label="Remove the step {sub.title}"
+							onclick={() => removeStep(todo.id, sub.id)}
+						>
+							<Mark name="cross" size={16} />
+						</button>
+					{/if}
+				</li>
+			{/each}
+			{#if !fixed}
+				<li class="new">
+					<span class="plus"><Mark name="plus" size={16} /></span>
+					<div class="step">
+						<Writing
+							text=""
+							fresh
+							editable
+							placeholder="Add a step"
+							label="Add a step"
+							onsave={(title) => addStep(todo.id, title)}
+						/>
+					</div>
+				</li>
+			{/if}
+		</ul>
+	{/if}
+
+	{#if !fixed}
+		<div class="notes">
+			<Writing
+				text={todo.notes}
+				multiline
+				editable
+				placeholder="Notes"
+				label="Notes"
+				onsave={(notes) => edit(todo.id, { notes })}
+			/>
+		</div>
+		<div class="fields">
+			<span class={["urgent", { on: todo.urgent }]}>
+				<Check
+					small
+					checked={todo.urgent}
+					seed={keyOf(todo.id) + 5}
+					label="Urgent"
+					onchange={(urgent) => edit(todo.id, { urgent })}
+				>
+					<span aria-hidden="true">Urgent</span>
+				</Check>
+			</span>
+			<span class="field">
+				<label for="{uid}-due">Due</label>
+				<input
+					id="{uid}-due"
+					type="date"
+					class={{ unset: !todo.deadline }}
+					value={todo.deadline}
+					onchange={(e) => edit(todo.id, { deadline: e.currentTarget.value })}
+				/>
+				{#if todo.deadline}
+					<button type="button" class="icon" aria-label="Remove the deadline" onclick={() => edit(todo.id, { deadline: "" })}>
+						<Mark name="cross" size={16} />
+					</button>
+				{/if}
+			</span>
+			<span class="field">
+				<label for="{uid}-project">Project</label>
+				<input
+					id="{uid}-project"
+					type="text"
+					dir="auto"
+					list="{uid}-projects"
+					maxlength="80"
+					placeholder="none"
+					autocomplete="off"
+					autocapitalize="off"
+					value={todo.project}
+					onchange={(e) => edit(todo.id, { project: e.currentTarget.value.trim() })}
+					onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+				/>
+				<datalist id="{uid}-projects">
+					{#each projects as p (p)}
+						<option value={p}></option>
+					{/each}
+				</datalist>
+			</span>
+		</div>
+	{:else if todo.notes}
+		<p class="notes" dir="auto">{todo.notes}</p>
+	{/if}
+
+	{#if from || todo.source_url}
+		<p class="from">
+			{#if from}{from}.{/if}
+			{#if todo.source_url}
+				<a href={todo.source_url} target="_blank" rel="noreferrer noopener">
+					Open the original<Mark name="out" size={15} />
+				</a>
+			{/if}
+		</p>
+	{/if}
+
+	<div class="foot">
+		<!-- In the inbox, Dismiss is already on the row. -->
+		{#if mode === "today"}
+			<button type="button" class="quiet" onclick={() => remove(todo.id)}>Delete</button>
+		{/if}
+		<button type="button" class="quiet close" onclick={onclose}>Close</button>
+	</div>
+</div>
+
+<style>
+	.details {
+		padding-bottom: 6px;
+		font-size: var(--small);
+	}
+	.steps {
+		margin: 0 0 0 -12px;
+		padding: 0;
+		list-style: none;
+	}
+	.steps li {
+		display: grid;
+		grid-template-columns: 40px minmax(0, 1fr) auto;
+		align-items: start;
+	}
+	.step {
+		padding-block: 10px;
+		line-height: 24px;
+	}
+	.steps .done .step {
+		color: var(--pencil);
+	}
+	.plus {
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 44px;
+		color: var(--pencil);
+	}
+	.icon {
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		color: var(--pencil);
+	}
+	.notes {
+		margin: 4px 0 6px;
+		padding-block: 8px;
+		line-height: 24px;
+		color: var(--pencil);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	div.notes:focus-within {
+		color: var(--ink);
+	}
+	/* With a mouse the steps can sit closer together. */
+	@media (hover: hover) and (pointer: fine) {
+		.step {
+			padding-block: 6px;
+		}
+		.steps :global(.check),
+		.plus,
+		.steps .icon {
+			height: 36px;
+		}
+	}
+	.fields {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0 20px;
+		margin-left: -12px;
+		color: var(--pencil);
+	}
+	.urgent.on {
+		color: var(--red);
+		font-weight: 600;
+	}
+	.field {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 44px;
+		padding-left: 12px;
+	}
+	.field input {
+		min-height: 32px;
+		padding: 0 2px;
+		border: 0;
+		border-bottom: 1.5px solid var(--rule);
+		border-radius: 0;
+		background: none;
+		color: var(--ink);
+		font: inherit;
+	}
+	.field input[type="text"] {
+		width: 9em;
+	}
+	.field input.unset {
+		color: var(--pencil);
+	}
+	.field input::placeholder {
+		color: var(--pencil);
+		opacity: 1;
+	}
+	.field input:focus-visible {
+		outline: 0;
+		border-bottom-color: var(--ink);
+	}
+	.field .icon {
+		margin-left: -10px;
+		width: 36px;
+	}
+	.from {
+		margin: 6px 0 0;
+		overflow-wrap: anywhere;
+		color: var(--pencil);
+	}
+	.from a {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		min-height: 32px;
+		white-space: nowrap;
+	}
+	.foot {
+		display: flex;
+		margin: 2px -10px 0;
+	}
+	.close {
+		margin-left: auto;
+	}
+</style>

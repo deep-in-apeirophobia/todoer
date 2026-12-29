@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+	<style>
+		.paper { fill: #fcfcfa }
+		.pen { fill: none; stroke: #1b2e7a; stroke-linecap: round; stroke-linejoin: round }
+		@media (prefers-color-scheme: dark) {
+			.paper { fill: #15171c }
+			.pen { stroke: #e3e7f5 }
+		}
+	</style>
+	<rect class="paper" width="64" height="64" rx="14"/>
+	<path class="pen" stroke-width="4" d="M14.5 17.5C25 16 35 17.4 46 16.2 47.4 26 46.2 36 47.2 47 36 48.4 26 47 15.4 48.2 14.2 38 15.6 28 14.2 14.6"/>
+	<path class="pen" stroke-width="5.6" d="M23.5 30.5Q29 36.5 31.6 44.5 40 24 57.5 8.5"/>
+</svg>

@@ -1,0 +1,120 @@
+<script lang="ts">
+	import { cubicOut } from "svelte/easing";
+	import Slip from "./components/Slip.svelte";
+	import { ms } from "./lib/motion";
+	import { router } from "./lib/router.svelte";
+	import { app, start } from "./lib/store.svelte";
+	import Agents from "./pages/Agents.svelte";
+	import Inbox from "./pages/Inbox.svelte";
+	import Login from "./pages/Login.svelte";
+	import Past from "./pages/Past.svelte";
+	import Today from "./pages/Today.svelte";
+
+	const pages: Record<string, { page: typeof Today; title: string }> = {
+		"/": { page: Today, title: "Today" },
+		"/inbox": { page: Inbox, title: "Inbox" },
+		"/past": { page: Past, title: "Past days" },
+		"/agents": { page: Agents, title: "Agents" },
+		"/login": { page: Login, title: "Sign in" },
+	};
+	const here = $derived(pages[router.path]);
+	const signedIn = $derived(router.path !== "/login");
+
+	$effect(() => {
+		if (signedIn) start();
+	});
+	$effect(() => {
+		document.title = here ? `${here.title} · todoer` : "todoer";
+	});
+
+	// A page turns toward where it leads: lists come in from the right, and
+	// today comes back from the left.
+	const turnIn = (_: Element) => ({
+		delay: ms(110),
+		duration: ms(260),
+		easing: cubicOut,
+		css: (t: number, u: number) => `opacity:${t};transform:translateX(${u * 18 * router.dir}px)`,
+	});
+	const turnOut = (_: Element) => ({
+		duration: ms(120),
+		css: (t: number, u: number) => `opacity:${t};transform:translateX(${u * -10 * router.dir}px)`,
+	});
+</script>
+
+<svelte:window
+	onkeydown={(e) => {
+		// Escape puts an open todo away, wherever the focus is. A field that
+		// had changes takes the key for itself first, to drop them.
+		if (e.key === "Escape" && !e.defaultPrevented) app.open = null;
+	}}
+/>
+
+<div class="book">
+	{#key router.path}
+		<div class="page" in:turnIn out:turnOut>
+			<main>
+				{#if !here}
+					<h1>Not a page</h1>
+					<p class="blank">There is nothing at this address. <a href="/">Back to today.</a></p>
+				{:else if !signedIn}
+					<Login />
+				{:else if app.state}
+					<here.page />
+				{:else if app.down}
+					<p class="blank" role="status">Cannot reach the server. Trying again.</p>
+				{/if}
+			</main>
+			{#if signedIn && app.state}
+				<footer>
+					<span class="who">{app.state.user.handle}</span>
+					{#if router.path !== "/agents"}<a class="quiet" href="/agents">Agents</a>{/if}
+					<form method="post" action="/auth/logout">
+						<button class="quiet">Sign out</button>
+					</form>
+				</footer>
+			{/if}
+		</div>
+	{/key}
+</div>
+<Slip />
+
+<style>
+	.book {
+		display: grid;
+		max-width: 680px;
+		margin: 0 auto;
+	}
+	.page {
+		grid-area: 1 / 1;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 100vh;
+		min-height: 100dvh;
+		padding: calc(22px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 0
+			max(20px, env(safe-area-inset-left));
+	}
+	main {
+		flex: 1;
+	}
+	footer {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		margin: 56px -10px 0;
+		padding-bottom: calc(10px + env(safe-area-inset-bottom));
+		color: var(--pencil);
+		font-size: var(--small);
+	}
+	.who {
+		margin-right: auto;
+		padding: 0 10px;
+		overflow-wrap: anywhere;
+	}
+	@media (min-width: 720px) {
+		.page {
+			padding-top: 72px;
+		}
+	}
+</style>

@@ -140,7 +140,25 @@ export const api = {
 /** Calls back whenever anything changed, here or through an agent. It also
  *  fires for this page's own writes. Returns a function that stops it. */
 export function onChange(fn: () => void): () => void {
-	const events = new EventSource("/api/events");
-	events.addEventListener("changed", fn);
-	return () => events.close();
+	let events: EventSource;
+	let retry: ReturnType<typeof setTimeout>;
+	const open = (again: boolean) => {
+		events = new EventSource("/api/events");
+		events.addEventListener("changed", fn);
+		// Whatever happened while it was away went unheard.
+		events.addEventListener("open", () => again && fn());
+		events.addEventListener("error", () => {
+			again = true;
+			// The browser reconnects a dropped stream but gives up on an error
+			// status, which is what a proxy answers during a deploy.
+			if (events.readyState === EventSource.CLOSED) {
+				retry = setTimeout(() => open(true), 10_000);
+			}
+		});
+	};
+	open(false);
+	return () => {
+		clearTimeout(retry);
+		events.close();
+	};
 }
