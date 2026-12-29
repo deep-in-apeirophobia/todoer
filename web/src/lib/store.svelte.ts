@@ -285,6 +285,7 @@ export function add(title: string) {
 		title,
 		notes: "",
 		urgent: false,
+		keep: false,
 		done: false,
 		done_at: null,
 		deadline: "",

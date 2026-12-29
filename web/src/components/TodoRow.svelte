@@ -35,7 +35,8 @@
 	const stepsDone = $derived(todo.subitems.filter((s) => s.done).length);
 	// A past todo with nothing inside has nothing to open.
 	const opens = $derived(mode !== "past" || !!(steps || todo.notes || todo.source || todo.added_by || todo.source_url));
-	const hasMeta = $derived(!!(when || todo.project || steps || todo.notes || (mode === "inbox" && todo.added_by)));
+	const kept = $derived(todo.keep && !todo.done);
+	const hasMeta = $derived(!!(when || kept || todo.project || steps || todo.notes || (mode === "inbox" && todo.added_by)));
 
 	function toggle() {
 		app.open = open ? null : key;
@@ -76,6 +77,7 @@
 		{#if hasMeta && !open}
 			<p class="meta">
 				{#if when}<span class={{ late: when.late, soon: when.soon }}>{when.text}</span>{/if}
+				{#if kept}<span>until done</span>{/if}
 				{#if todo.project}<span dir="auto">{todo.project}</span>{/if}
 				{#if steps}<span>{stepsDone} of {steps}</span>{/if}
 				{#if todo.notes && mode !== "inbox"}<span>note</span>{/if}

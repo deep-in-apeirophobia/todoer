@@ -14,6 +14,8 @@ export interface Todo {
 	title: string;
 	notes: string;
 	urgent: boolean;
+	/** Stays on today's list, day after day, until it is done. */
+	keep: boolean;
 	done: boolean;
 	done_at: string | null;
 	deadline: string;
@@ -67,6 +69,7 @@ export interface NewTodo {
 	list: List;
 	notes?: string;
 	urgent?: boolean;
+	keep?: boolean;
 	deadline?: string;
 	project?: string;
 	subitems?: string[];
@@ -78,6 +81,7 @@ export interface Patch {
 	list?: List;
 	notes?: string;
 	urgent?: boolean;
+	keep?: boolean;
 	done?: boolean;
 	deadline?: string;
 	project?: string;

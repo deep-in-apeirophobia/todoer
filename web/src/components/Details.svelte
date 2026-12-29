@@ -99,6 +99,17 @@
 					<span aria-hidden="true">Urgent</span>
 				</Check>
 			</span>
+			<span class={["keep", { on: todo.keep }]}>
+				<Check
+					small
+					checked={todo.keep}
+					seed={keyOf(todo.id) + 6}
+					label="Keep on today until done"
+					onchange={(keep) => edit(todo.id, { keep })}
+				>
+					<span aria-hidden="true">Keep until done</span>
+				</Check>
+			</span>
 			<span class="field">
 				<label for="{uid}-due">Due</label>
 				<input
@@ -229,6 +240,9 @@
 	.urgent.on {
 		color: var(--red);
 		font-weight: 600;
+	}
+	.keep.on {
+		color: var(--ink);
 	}
 	.field {
 		display: inline-flex;
