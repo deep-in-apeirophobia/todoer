@@ -18,6 +18,7 @@ import (
 
 	"github.com/deep-in-apeirophobia/todoer/internal/auth"
 	"github.com/deep-in-apeirophobia/todoer/internal/backend"
+	"github.com/deep-in-apeirophobia/todoer/internal/notify"
 	"github.com/deep-in-apeirophobia/todoer/internal/server"
 	"github.com/deep-in-apeirophobia/todoer/internal/space"
 	"github.com/deep-in-apeirophobia/todoer/internal/store"
@@ -63,13 +64,20 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	back := backend.New(st, login, log)
+	push, err := notify.New(ctx, st, back, public, nil, log)
+	if err != nil {
+		return err
+	}
+	go push.Run(ctx)
+
 	addr := os.Getenv("ADDR")
 	if addr == "" {
 		addr = ":8080"
 	}
 	srv := &http.Server{
 		Addr: addr,
-		Handler: server.New(server.Config{Store: st, Backend: backend.New(st, login, log), Login: login, Allowed: allowed, PublicURL: public,
+		Handler: server.New(server.Config{Store: st, Backend: back, Notify: push, Login: login, Allowed: allowed, PublicURL: public,
 			DevDID: dev, Files: web.Files, Log: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

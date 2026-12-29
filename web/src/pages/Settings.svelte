@@ -1,9 +1,10 @@
 <script lang="ts">
-	// Where the todos are kept, a copy of them to download, and the agents
+	// Notifications, where the todos are kept, a copy of them to download, and the agents
 	// that add to them.
 	import { onMount } from "svelte";
 	import Agents from "../components/Agents.svelte";
 	import Mark from "../components/Mark.svelte";
+	import Notifications from "../components/Notifications.svelte";
 	import Stroke from "../components/Stroke.svelte";
 	import type { Storage } from "../lib/api";
 	import { ApiError } from "../lib/api";
@@ -119,6 +120,10 @@
 
 <a class="back quiet" href="/"><Mark name="back" size={18} />Today</a>
 <h1>Settings</h1>
+
+<section>
+	<Notifications />
+</section>
 
 <section>
 	<h2 class="part" id="kept">Where your todos are kept<Stroke seed={7} /></h2>

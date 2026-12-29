@@ -31,7 +31,7 @@ For a task from email, Slack, Telegram, Asana or any other channel, set:
 
 `added: false` means it was sent before. With `id: 0` the user has deleted it, so leave it deleted.
 
-Set `deadline` only when there is a real date, worked out from the `today` the tools return: the user's day, not yours. Set `urgent` only when waiting until tomorrow does harm. Red stops meaning anything when everything is red. For `project`, reuse a name from `projects` when one fits.
+Set `deadline` only when there is a real date, worked out from the `today` the tools return: the user's day, not yours. Set `urgent` only when waiting until tomorrow does harm: it rings the user's phone at once, as does a deadline of today or tomorrow. Red stops meaning anything when everything is red. For `project`, reuse a name from `projects` when one fits.
 
 ## Changing
 

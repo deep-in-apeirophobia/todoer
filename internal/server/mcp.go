@@ -96,6 +96,9 @@ func (s *server) mcp() http.Handler {
 					}
 					return out, errors.Join(err, store.Invalid("task: "+n.Title+". Tasks before this one were added"))
 				}
+				if added {
+					s.Notify.Added(c.User, t)
+				}
 				out.Results = append(out.Results, addResult{added, t})
 			}
 			return out, nil
@@ -112,6 +115,9 @@ func (s *server) mcp() http.Handler {
 		Description: "Change a task: only the fields you send. Also marks it done or not done, and moves it between today and the inbox, or from a past day back to today."},
 		func(ctx context.Context, c caller, in updateIn) (out todoOut, err error) {
 			out.Todo, err = c.todos.Update(ctx, c.User, in.ID, in.Patch)
+			if err == nil {
+				s.Notify.Changed(c.User, out.Todo, in.Patch)
+			}
 			return out, err
 		})
 

@@ -3,6 +3,7 @@
 	import Slip from "./components/Slip.svelte";
 	import Stroke from "./components/Stroke.svelte";
 	import { ms } from "./lib/motion";
+	import { resume } from "./lib/push";
 	import { router } from "./lib/router.svelte";
 	import { forget } from "./lib/saved";
 	import { app, retry, start } from "./lib/store.svelte";
@@ -37,6 +38,11 @@
 		const day = new Date(app.savedAt).toDateString() === new Date().toDateString() ? {} : { day: "numeric", month: "long" };
 		const when = new Date(app.savedAt).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", ...day } as Intl.DateTimeFormatOptions);
 		return `${why} This is your list as of ${when}. Changes need a connection.`;
+	});
+	// Once per account: the server may have forgotten this browser.
+	const did = $derived(app.savedAt ? undefined : app.state?.user.did);
+	$effect(() => {
+		if (did) resume(did).catch((err) => console.warn("Notifications are not set up:", err));
 	});
 	let trying = $state(false);
 	async function again() {

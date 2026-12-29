@@ -19,12 +19,14 @@ import (
 
 	"github.com/deep-in-apeirophobia/todoer/internal/auth"
 	"github.com/deep-in-apeirophobia/todoer/internal/backend"
+	"github.com/deep-in-apeirophobia/todoer/internal/notify"
 	"github.com/deep-in-apeirophobia/todoer/internal/store"
 )
 
 type Config struct {
 	Store   *store.Store
 	Backend *backend.Backend
+	Notify  *notify.Notifier
 	Login   *auth.Login
 	// Allowed is checked on every request, not only at sign-in.
 	Allowed auth.Allowlist
@@ -87,6 +89,9 @@ func New(cfg Config) http.Handler {
 	api("GET /api/tokens", s.getTokens)
 	api("POST /api/tokens", s.postToken)
 	api("DELETE /api/tokens/{id}", s.deleteToken)
+	api("GET /api/push", s.getPush)
+	api("PUT /api/push", s.putPush)
+	api("DELETE /api/push", s.deletePush)
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, store.ErrNotFound) })
 	mux.HandleFunc("/", s.page)

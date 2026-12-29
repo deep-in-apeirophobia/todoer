@@ -95,6 +95,17 @@ CREATE INDEX todos_keep ON todos (did) WHERE keep AND done_at IS NULL;
 -- The color of the todo's project, 1 and up. 0: none, or not given out yet.
 ALTER TABLE todos ADD COLUMN color smallint NOT NULL DEFAULT 0;
 CREATE INDEX todos_uncolored ON todos (did) WHERE project <> '' AND color = 0;
+`, `
+-- A browser that shows notifications. It goes with its session, so signing out
+-- ends them.
+CREATE TABLE push_subscriptions (
+	session  bytea PRIMARY KEY REFERENCES sessions ON DELETE CASCADE,
+	endpoint text NOT NULL UNIQUE,
+	p256dh   text NOT NULL,
+	auth     text NOT NULL
+);
+-- The last day whose deadlines the user was reminded of.
+ALTER TABLE users ADD COLUMN reminded_on date;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

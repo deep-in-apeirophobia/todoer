@@ -3,6 +3,7 @@ module github.com/deep-in-apeirophobia/todoer
 go 1.27
 
 require (
+	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/bluesky-social/indigo v0.0.0-20261204211442-b198a45c3726
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1

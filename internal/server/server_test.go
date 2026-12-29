@@ -25,6 +25,7 @@ import (
 
 	"github.com/deep-in-apeirophobia/todoer/internal/auth"
 	"github.com/deep-in-apeirophobia/todoer/internal/backend"
+	"github.com/deep-in-apeirophobia/todoer/internal/notify"
 	"github.com/deep-in-apeirophobia/todoer/internal/oauthtest"
 	"github.com/deep-in-apeirophobia/todoer/internal/space"
 	"github.com/deep-in-apeirophobia/todoer/internal/store"
@@ -93,7 +94,13 @@ func newApp(t *testing.T, allowed string) *app {
 	if testing.Verbose() {
 		log = slog.New(slog.NewTextHandler(t.Output(), nil))
 	}
-	a.cfg = Config{Store: st, Backend: backend.New(st, login, log), Login: login, Allowed: list, PublicURL: public,
+	back := backend.New(st, login, log)
+	push, err := notify.New(ctx, st, back, "https://todo.example", pushService{}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	push.Gather = 100 * time.Millisecond
+	a.cfg = Config{Store: st, Backend: back, Notify: push, Login: login, Allowed: list, PublicURL: public,
 		Files: fstest.MapFS{"index.html": {Data: []byte("<p>page")}, "assets/a.js": {Data: []byte("1")}},
 		Log:   log}
 	a.handler.Store(new(New(a.cfg)))

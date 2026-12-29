@@ -63,6 +63,9 @@ func (s *server) postTodo(r *http.Request, c caller) (any, error) {
 	}
 	in.AddedBy = c.Agent
 	t, added, err := c.todos.Add(r.Context(), c.User, in)
+	if added && c.Agent != "" {
+		s.Notify.Added(c.User, t)
+	}
 	return map[string]any{"todo": t, "added": added}, err
 }
 
@@ -75,7 +78,11 @@ func (s *server) patchTodo(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.todos.Update(r.Context(), c.User, id, p)
+	t, err := c.todos.Update(r.Context(), c.User, id, p)
+	if err == nil && c.Agent != "" {
+		s.Notify.Changed(c.User, t, p)
+	}
+	return t, err
 }
 
 func (s *server) deleteTodo(r *http.Request, c caller) (any, error) {
@@ -165,6 +172,35 @@ func (s *server) deleteToken(r *http.Request, c caller) (any, error) {
 		return nil, err
 	}
 	return nil, s.Store.DeleteToken(r.Context(), c.DID, id)
+}
+
+// Notifications belong to the browser that asks, so they too are out of an
+// agent's reach.
+
+func (s *server) getPush(r *http.Request, c caller) (any, error) {
+	if c.Agent != "" {
+		return nil, errSessionOnly
+	}
+	endpoint, err := s.Store.PushEndpoint(r.Context(), s.cookie(r, "session"))
+	return map[string]string{"key": s.Notify.Key(), "endpoint": endpoint}, err
+}
+
+func (s *server) putPush(r *http.Request, c caller) (any, error) {
+	if c.Agent != "" {
+		return nil, errSessionOnly
+	}
+	in, err := body[store.PushSubscription](r)
+	if err != nil {
+		return nil, err
+	}
+	return nil, s.Notify.Subscribe(r.Context(), c.User, s.cookie(r, "session"), in)
+}
+
+func (s *server) deletePush(r *http.Request, c caller) (any, error) {
+	if c.Agent != "" {
+		return nil, errSessionOnly
+	}
+	return nil, s.Store.RemovePush(r.Context(), s.cookie(r, "session"))
 }
 
 // hub tells open pages that something changed. There is one replica, so

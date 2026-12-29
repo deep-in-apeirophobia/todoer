@@ -56,7 +56,7 @@ type NewTodo struct {
 	Title     string   `json:"title" jsonschema:"what has to be done, short enough to read at a glance"`
 	List      string   `json:"list,omitempty" jsonschema:"inbox (default) or today. Use today only when the user asked for it to go on today's list"`
 	Notes     string   `json:"notes,omitempty" jsonschema:"context the user needs to act on it"`
-	Urgent    bool     `json:"urgent,omitempty" jsonschema:"shown in red. Only for things that cannot wait"`
+	Urgent    bool     `json:"urgent,omitempty" jsonschema:"shown in red, and the user gets a notification at once. Only for things that cannot wait"`
 	Keep      bool     `json:"keep,omitempty" jsonschema:"stays on today's list day after day until it is done, instead of moving to the past when the day ends. Only when the user asks for it"`
 	Deadline  Date     `json:"deadline,omitempty" jsonschema:"YYYY-MM-DD"`
 	Project   string   `json:"project,omitempty" jsonschema:"project or group. Reuse an existing name when one fits"`

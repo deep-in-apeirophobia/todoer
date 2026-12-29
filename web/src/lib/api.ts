@@ -160,6 +160,11 @@ export const api = {
 	tokens: () => call<{ tokens: Token[]; mcp_url: string }>("GET", "/tokens"),
 	createToken: (name: string) => call<Token>("POST", "/tokens", { name }),
 	removeToken: (id: number) => call<void>("DELETE", `/tokens/${id}`),
+
+	/** The server's push key, and where this session's notifications go. */
+	push: () => call<{ key: string; endpoint: string }>("GET", "/push"),
+	setPush: (sub: PushSubscription) => call<void>("PUT", "/push", sub),
+	removePush: () => call<void>("DELETE", "/push"),
 };
 
 /** A file with every todo, past days included, for the user to keep. A plain

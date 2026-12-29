@@ -10,6 +10,8 @@ A handwritten todo list for one day at a time. Agents can write to it too.
 
 It installs as an app from the browser's menu. Without a connection it opens with the lists as they were last read; changes need a connection.
 
+Each device can turn on notifications in the settings: urgent tasks from agents at once, and at 9 in the morning what is due that day and the next.
+
 Todos can have subitems, notes, a deadline and a project. Each project has its own color. The settings have a download of everything, as JSON or CSV.
 
 You sign in with Bluesky.

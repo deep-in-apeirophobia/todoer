@@ -63,14 +63,17 @@ type User struct {
 	TZ     string `json:"tz"`
 }
 
-// TodayAt is the date where the user is at a moment.
-func (u User) TodayAt(now time.Time) Date {
+// Local is a moment on the user's clock.
+func (u User) Local(now time.Time) time.Time {
 	loc, err := time.LoadLocation(u.TZ)
 	if err != nil {
 		loc = time.UTC
 	}
-	return Date(now.In(loc).Format(time.DateOnly))
+	return now.In(loc)
 }
+
+// TodayAt is the date where the user is at a moment.
+func (u User) TodayAt(now time.Time) Date { return Date(u.Local(now).Format(time.DateOnly)) }
 
 // Today is the current date where the user is.
 func (s *Store) Today(u User) Date { return u.TodayAt(s.Now()) }
