@@ -10,11 +10,22 @@ A handwritten todo list for one day at a time. Agents can write to it too.
 
 Todos can have subitems, notes, a deadline and a project.
 
-You sign in with Bluesky. The app only learns which account you are: it revokes the OAuth tokens right after sign-in. Todos are in Postgres on [silkroad](https://github.com/deep-in-apeirophobia/silkroad), not on the AT Protocol network, where records are public.
+You sign in with Bluesky.
+
+## Where the todos are
+
+You choose in the settings, and can change your mind. A move takes everything along.
+
+- **In your Bluesky account**, the default for new accounts. Each todo is a record in an [atproto space](https://atproto.com/guides/spaces) on your own server (PDS). The space's policy lets in you and the apps you allow, nobody else. todoer keeps an OAuth session so that your agents can work while you are away. Bluesky ends it after two years, or after three months without use.
+- **On this server**, in Postgres. The app then learns only which account you are, and revokes the OAuth tokens right after sign-in. Accounts whose server does not support spaces start here.
+
+A space is access control, not encryption. The people who run your PDS could read it, and so could whoever runs todoer. Spaces are also new: they have been in public beta since December 2026.
+
+[`lexicons/`](lexicons/dev/atrin/todoer) describes the records, for other apps you let in.
 
 ## Connect an agent
 
-Make a token at `/agents`, then give the agent the MCP server:
+Make a token in the settings, then give the agent the MCP server:
 
 ```sh
 claude mcp add --transport http todoer https://todoer.atrin.dev/mcp --header "Authorization: Bearer todoer_..."

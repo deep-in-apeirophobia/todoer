@@ -27,8 +27,13 @@ export interface Todo {
 	subitems: Subitem[];
 }
 
+/** Where the todos are: in a space on the user's own Bluesky server (the
+ *  default), or in todoer's database. */
+export type Storage = "atproto" | "server";
+
 export interface State {
 	user: { did: string; handle: string; tz: string };
+	storage: Storage;
 	today: string;
 	/** Today's list, in the user's order. */
 	todos: Todo[];
@@ -82,6 +87,9 @@ export class ApiError extends Error {
 	constructor(
 		public status: number,
 		message: string,
+		/** "sign_in_again" on a 401: the user's Bluesky server ended todoer's
+		 *  access to their space. Signing in restores it. */
+		public reason = "",
 	) {
 		super(message);
 	}
@@ -98,8 +106,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 		body: body === undefined ? undefined : JSON.stringify(body),
 	});
 	if (!res.ok) {
-		const { error } = await res.json().catch(() => ({ error: res.statusText }));
-		throw new ApiError(res.status, error);
+		const { error, reason } = await res.json().catch(() => ({ error: res.statusText }));
+		throw new ApiError(res.status, error, reason);
 	}
 	return res.status === 204 ? (undefined as T) : res.json();
 }
@@ -107,7 +115,14 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 /** Signing in and out are plain form posts, because the server redirects:
  *  POST /auth/login (field "handle", when needsHandle says so) and
  *  POST /auth/logout. A failed sign-in lands on /login?error=
- *  busy | handle | not_allowed | expired | failed. */
+ *  busy | handle | not_allowed | expired | failed | denied (they said no) |
+ *  no_space (their server gave no access to their space, where their todos
+ *  are) | sign_in_again (see ApiError).
+ *
+ *  Moving the todos is one too: POST /auth/storage with field "to", a Storage.
+ *  To "atproto" it goes by way of Bluesky, which asks the user to allow it. It
+ *  ends on /settings?moved=atproto | server, or on /settings?error=busy |
+ *  denied | no_space | move_failed | failed. After an error nothing has moved. */
 export const api = {
 	needsHandle: () => call<{ needs_handle: boolean }>("GET", "/login").then((r) => r.needs_handle),
 	state: () => call<State>("GET", "/state"),

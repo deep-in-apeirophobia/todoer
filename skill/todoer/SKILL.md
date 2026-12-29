@@ -5,7 +5,7 @@ description: use when the user asks about their tasks or their todo list
 
 # todoer
 
-The user's todo list, at <https://todoer.atrin.dev>. You reach it through the `todoer` MCP server. In Claude Code its tools are named `mcp__todoer__<tool>`; they may load late, so search for `todoer` before you decide they are missing. If they are missing, say so and point the user to <https://todoer.atrin.dev/agents>, where they make a token for a new agent.
+The user's todo list, at <https://todoer.atrin.dev>. You reach it through the `todoer` MCP server. In Claude Code its tools are named `mcp__todoer__<tool>`; they may load late, so search for `todoer` before you decide they are missing. If they are missing, say so and point the user to <https://todoer.atrin.dev/settings>, where they make a token for a new agent. If a tool answers that the user has to sign in again, pass that on with the link: only they can do it.
 
 ## The lists
 
