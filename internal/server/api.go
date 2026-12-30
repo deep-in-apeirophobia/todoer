@@ -42,7 +42,7 @@ func (s *server) getPast(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		n = 14
 	}
-	days, err := c.todos.Past(r.Context(), c.User, store.Date(r.URL.Query().Get("before")), n)
+	days, err := c.todos.Past(r.Context(), c.User, store.Date(r.URL.Query().Get("before")), n, r.URL.Query().Get("q"))
 	return map[string]any{"days": days}, err
 }
 
@@ -74,10 +74,18 @@ func (s *server) patchTodo(r *http.Request, c caller) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := body[store.Patch](r)
+	in, err := body[struct {
+		store.Patch
+		AgentGoAhead *bool `json:"agent_goahead"`
+	}](r)
 	if err != nil {
 		return nil, err
 	}
+	if in.AgentGoAhead != nil && c.Agent != "" {
+		return nil, errSessionOnly
+	}
+	p := in.Patch
+	p.AgentGoAhead = in.AgentGoAhead
 	t, err := c.todos.Update(r.Context(), c.User, id, p)
 	if err == nil && c.Agent != "" {
 		s.Notify.Changed(c.User, t, p)

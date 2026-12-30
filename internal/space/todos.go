@@ -5,6 +5,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/deep-in-apeirophobia/todoer/internal/store"
@@ -153,6 +154,20 @@ func (s *Space) InInbox(ctx context.Context, u store.User) (ts []store.Todo, err
 	return ts, err
 }
 
+func (s *Space) AgentGoAhead(ctx context.Context, u store.User) (ts []store.Todo, err error) {
+	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
+		ts = []store.Todo{}
+		for _, t := range b.todos {
+			if t.DeletedAt == nil && !t.Done && t.AgentGoAhead {
+				ts = append(ts, t.Todo)
+			}
+		}
+		slices.SortFunc(ts, func(x, y store.Todo) int { return cmp.Compare(y.ID, x.ID) })
+		return nil
+	})
+	return ts, err
+}
+
 // daysBefore lists the days that have todos, newest first.
 func (b *book) daysBefore(day store.Date) (days []store.Date) {
 	seen := map[store.Date]bool{}
@@ -166,7 +181,7 @@ func (b *book) daysBefore(day store.Date) (days []store.Date) {
 	return days
 }
 
-func (s *Space) Past(ctx context.Context, u store.User, before store.Date, n int) (days []store.Day, err error) {
+func (s *Space) Past(ctx context.Context, u store.User, before store.Date, n int, query string) (days []store.Day, err error) {
 	if err := before.Check("before"); err != nil {
 		return nil, err
 	}
@@ -174,17 +189,44 @@ func (s *Space) Past(ctx context.Context, u store.User, before store.Date, n int
 		before = today
 	}
 	n = min(max(n, 1), store.MaxPastDays)
+	query, err = store.PastQuery(query)
+	if err != nil {
+		return nil, err
+	}
 	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
-		days = []store.Day{}
-		for _, d := range b.daysBefore(before) {
-			if len(days) == n {
-				break
+		byDay := map[store.Date][]store.Record{}
+		for _, t := range b.todos {
+			if t.DeletedAt == nil && t.Day != "" && t.Day < before && matches(t.Todo, query) {
+				byDay[t.Day] = append(byDay[t.Day], t)
 			}
-			days = append(days, store.Day{Day: d, Todos: plain(b.on(d))})
+		}
+		dates := slices.Sorted(maps.Keys(byDay))
+		days = []store.Day{}
+		for i := len(dates) - 1; i >= 0 && len(days) < n; i-- {
+			d := dates[i]
+			slices.SortFunc(byDay[d], byPosition)
+			days = append(days, store.Day{Day: d, Todos: plain(byDay[d])})
 		}
 		return nil
 	})
 	return days, err
+}
+
+func matches(t store.Todo, query string) bool {
+	if query == "" {
+		return true
+	}
+	for _, field := range []string{t.Title, t.Notes, t.Project, t.Source, t.AddedBy} {
+		if strings.Contains(strings.ToLower(field), query) {
+			return true
+		}
+	}
+	for _, step := range t.Subitems {
+		if strings.Contains(strings.ToLower(step.Title), query) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Space) Counts(ctx context.Context, u store.User) (c store.Counts, err error) {
@@ -324,6 +366,10 @@ func (s *Space) Update(ctx context.Context, u store.User, id int64, p store.Patc
 			if t.Done {
 				t.DoneAt = &now
 			}
+		}
+		set(&t.AgentGoAhead, p.AgentGoAhead)
+		if t.Done {
+			t.AgentGoAhead = false
 		}
 		return t, nil
 	})

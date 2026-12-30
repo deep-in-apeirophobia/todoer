@@ -34,7 +34,8 @@ type Todos interface {
 	Tidy(ctx context.Context, u User) error
 	OnToday(ctx context.Context, u User) ([]Todo, error)
 	InInbox(ctx context.Context, u User) ([]Todo, error)
-	Past(ctx context.Context, u User, before Date, n int) ([]Day, error)
+	AgentGoAhead(ctx context.Context, u User) ([]Todo, error)
+	Past(ctx context.Context, u User, before Date, n int, query string) ([]Day, error)
 	Counts(ctx context.Context, u User) (Counts, error)
 	Projects(ctx context.Context, u User) ([]Project, error)
 	// Export returns everything there is, deleted todos included, oldest first.
@@ -88,7 +89,7 @@ func (s *Store) SpaceIsClean(ctx context.Context, did string) error {
 func (s *Store) Export(ctx context.Context, u User) ([]Record, error) {
 	rows, _ := s.db.Query(ctx, `SELECT `+todoColumns+`, t.position, t.source_ref, t.deleted_at, t.color FROM todos t WHERE t.did = $1 ORDER BY t.id`, u.DID)
 	return pgx.AppendRows([]Record{}, rows, func(r pgx.CollectableRow) (t Record, err error) {
-		err = r.Scan(&t.ID, &t.Day, &t.Title, &t.Notes, &t.Urgent, &t.Keep, &t.Done, &t.DoneAt, &t.Deadline, &t.Project,
+		err = r.Scan(&t.ID, &t.Day, &t.Title, &t.Notes, &t.Urgent, &t.Keep, &t.AgentGoAhead, &t.Done, &t.DoneAt, &t.Deadline, &t.Project,
 			&t.Source, &t.SourceURL, &t.AddedBy, &t.CreatedAt, &t.Subitems, &t.Position, &t.SourceRef, &t.DeletedAt, &t.Color)
 		return t, err
 	})
@@ -115,10 +116,10 @@ func (s *Store) MoveHere(ctx context.Context, u User, recs []Record) error {
 		for _, r := range recs {
 			var id int64
 			if err := tx.QueryRow(ctx, `INSERT INTO todos (did, day, position, title, notes, urgent, deadline, project,
-					source, source_ref, source_url, added_by, done_at, created_at, deleted_at, keep, color)
-				VALUES ($1, nullif($2, '')::date, $3, $4, $5, $6, nullif($7, '')::date, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+					source, source_ref, source_url, added_by, done_at, created_at, deleted_at, keep, color, agent_goahead)
+				VALUES ($1, nullif($2, '')::date, $3, $4, $5, $6, nullif($7, '')::date, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 				RETURNING id`, u.DID, string(r.Day), r.Position, r.Title, r.Notes, r.Urgent, string(r.Deadline), r.Project,
-				r.Source, r.SourceRef, r.SourceURL, r.AddedBy, r.DoneAt, r.CreatedAt, r.DeletedAt, r.Keep, r.Color).Scan(&id); err != nil {
+				r.Source, r.SourceRef, r.SourceURL, r.AddedBy, r.DoneAt, r.CreatedAt, r.DeletedAt, r.Keep, r.Color, r.AgentGoAhead).Scan(&id); err != nil {
 				return err
 			}
 			for i, sub := range r.Subitems {

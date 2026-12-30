@@ -32,7 +32,7 @@
 				!!app.savedAt ||
 				!!app.trouble ||
 				(router.path === "/inbox" && !app.inbox) ||
-				(router.path === "/past" && !app.past)),
+				(router.path === "/past" && !app.history.days)),
 	);
 	const notice = $derived.by(() => {
 		const why = app.trouble || "Cannot reach the server. Trying again.";

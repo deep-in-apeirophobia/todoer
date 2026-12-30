@@ -3,21 +3,32 @@
 	import { onMount } from "svelte";
 	import { flip } from "svelte/animate";
 	import Mark from "../components/Mark.svelte";
+	import Search from "../components/Search.svelte";
 	import Stroke from "../components/Stroke.svelte";
 	import TodoRow from "../components/TodoRow.svelte";
 	import type { Todo } from "../lib/api";
 	import { pastDay } from "../lib/dates";
 	import { arrive, leave, settle } from "../lib/motion";
-	import { app, keyOf, older, touch, wasSent } from "../lib/store.svelte";
+	import { app, keyOf, older, pastPage, searchPast, touch, wasSent } from "../lib/store.svelte";
 
-	onMount(touch);
+	onMount(() => {
+		touch();
+		return () => searchPast("");
+	});
+
+	let query = $state("");
+	const page = $derived(pastPage());
+	function search(value: string) {
+		query = value;
+		searchPast(value.trim());
+	}
 
 	const today = $derived(app.state?.today ?? "");
 
 	type Line = { key: string | number; name?: string; date?: string; done?: number; count?: number; todo?: Todo };
 	const lines = $derived.by(() => {
 		const out: Line[] = [];
-		for (const d of app.past ?? []) {
+		for (const d of page.days ?? []) {
 			out.push({
 				key: d.day,
 				...pastDay(d.day, today),
@@ -40,10 +51,18 @@
 <a class="back quiet" href="/"><Mark name="back" size={18} />Today</a>
 <h1>Past days</h1>
 
-{#if app.past && app.state}
-	{#if app.past.length === 0}
+<Search label="Search past days" bind:query={() => query, search} />
+
+{#if page.waiting}
+	<p class="blank" role="status">{app.down ? "Only saved days are available." : "Searching all past days…"}</p>
+{:else if page.days?.length === 0}
+	{#if page.query}
+		<p class="blank" role="status">No matching tasks.</p>
+	{:else}
 		<p class="blank" in:arrive={{ delay: 150 }}>No past days yet. Today moves here when it is over.</p>
 	{/if}
+{/if}
+{#if page.days && app.state}
 	<ul class="list">
 		{#each lines as line (line.key)}
 			<li
@@ -64,9 +83,9 @@
 			</li>
 		{/each}
 	</ul>
-	{#if !app.pastEnd && app.past.length > 0}
+	{#if !page.waiting && !page.end && page.days.length > 0}
 		<button type="button" class="quiet older" disabled={loading} onclick={more}>
-			{loading ? "Loading" : "Show older days"}
+			{loading ? "Loading" : page.query ? "Show older matches" : "Show older days"}
 		</button>
 	{/if}
 {/if}

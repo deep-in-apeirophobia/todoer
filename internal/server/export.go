@@ -70,7 +70,7 @@ func (s *server) export(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("\xef\xbb\xbf")) // Excel reads the file as UTF-8 only with this
 	cw := csv.NewWriter(w)
 	cw.Write([]string{"list", "day", "title", "done", "urgent", "keep", "deadline", "project", "subitems", "notes",
-		"source", "source_url", "added_by", "created_at", "done_at"})
+		"source", "source_url", "added_by", "created_at", "done_at", "agent_goahead"})
 	for _, t := range out {
 		var steps []string
 		for _, sub := range t.Subitems {
@@ -86,7 +86,7 @@ func (s *server) export(w http.ResponseWriter, r *http.Request) {
 		}
 		cw.Write([]string{t.List, string(t.Day), cell(t.Title), strconv.FormatBool(t.Done), strconv.FormatBool(t.Urgent),
 			strconv.FormatBool(t.Keep), string(t.Deadline), cell(t.Project), strings.Join(steps, "\n"), cell(t.Notes),
-			cell(t.Source), t.SourceURL, cell(t.AddedBy), t.CreatedAt.UTC().Format(time.RFC3339), doneAt})
+			cell(t.Source), t.SourceURL, cell(t.AddedBy), t.CreatedAt.UTC().Format(time.RFC3339), doneAt, strconv.FormatBool(t.AgentGoAhead)})
 	}
 	cw.Flush()
 }

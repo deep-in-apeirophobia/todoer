@@ -423,6 +423,41 @@ func projectColors(t *testing.T, a *app) {
 	set("", want)
 }
 
+func TestPastSearch(t *testing.T) {
+	onBoth(t, alice+","+bob, func(t *testing.T, a *app) {
+		c := a.signedIn(alice)
+		c.add(m{"title": "first", "list": "today", "notes": "Look for 50%_Off"})
+		a.signedIn(bob).add(m{"title": "50%_off", "list": "today"})
+		a.now = a.now.Add(24 * time.Hour)
+		c.add(m{"title": "second", "list": "today", "subitems": []string{"50%_off"}})
+		c.add(m{"title": "50XXoff", "list": "today"})
+		c.add(m{"title": "third", "list": "today", "project": "50%_OFF"})
+		gone := c.add(m{"title": "50%_off", "list": "today"})
+		c.call("DELETE", fmt.Sprintf("/api/todos/%d", gone.ID), nil, nil, 204)
+		for range 15 {
+			a.now = a.now.Add(24 * time.Hour)
+			c.add(m{"title": "skip", "list": "today"})
+		}
+		a.now = a.now.Add(24 * time.Hour)
+		c.add(m{"title": "50%_off", "list": "today"})
+		c.add(m{"title": "50%_off"})
+		path := "/api/past?days=1&q=" + url.QueryEscape(" 50%_off ")
+		var page struct{ Days []store.Day }
+		c.call("GET", path, nil, &page, 200)
+		if len(page.Days) != 1 || titles(page.Days[0].Todos) != "second,third" {
+			t.Fatalf("first page: %+v", page)
+		}
+		c.call("GET", path+"&before="+string(page.Days[0].Day), nil, &page, 200)
+		if len(page.Days) != 1 || titles(page.Days[0].Todos) != "first" {
+			t.Fatalf("older matches: %+v", page)
+		}
+		c.call("GET", path+"&before="+string(page.Days[0].Day), nil, &page, 200)
+		if len(page.Days) != 0 {
+			t.Fatalf("past end: %+v", page)
+		}
+	})
+}
+
 func TestExport(t *testing.T) { onBoth(t, alice, export) }
 
 func export(t *testing.T, a *app) {
@@ -431,6 +466,7 @@ func export(t *testing.T, a *app) {
 	c.call("GET", "/api/export?format=xml", nil, nil, 400)
 	x := c.add(m{"title": `one, "two"`, "list": "today", "subitems": []string{"a", "b"}, "notes": "n\nکار", "deadline": "2026-12-31"})
 	c.call("PATCH", fmt.Sprintf("/api/subitems/%d", x.Subitems[0].ID), m{"done": true}, nil, 200)
+	c.call("PATCH", fmt.Sprintf("/api/todos/%d", x.ID), m{"agent_goahead": true}, nil, 200)
 	gone := c.add(m{"title": "gone"})
 	c.call("DELETE", fmt.Sprintf("/api/todos/%d", gone.ID), nil, nil, 204)
 	a.now = a.now.Add(24 * time.Hour)
@@ -469,7 +505,7 @@ func export(t *testing.T, a *app) {
 	if err != nil || !bom || len(rows) != 3 {
 		t.Fatalf("%v %v", err, rows)
 	}
-	if r := rows[1]; r[0] != "past" || r[1] != "2026-12-29" || r[2] != `one, "two"` || r[8] != "[x] a\n[ ] b" {
+	if r := rows[1]; r[0] != "past" || r[1] != "2026-12-29" || r[2] != `one, "two"` || r[8] != "[x] a\n[ ] b" || r[len(r)-1] != "true" {
 		t.Fatalf("%q", r)
 	}
 	// A spreadsheet must not run what a stranger's email says.
@@ -711,6 +747,29 @@ func mCP(t *testing.T, a *app) {
 		t.Fatalf("%+v", added)
 	}
 	id := added.Results[0].Todo.ID
+	path := fmt.Sprintf("/api/todos/%d", id)
+	var ready struct{ Todos []store.Todo }
+	checkReady := func(want string) {
+		t.Helper()
+		if e := call("get_agent_goahead", m{}, &ready); e != "" || titles(ready.Todos) != want {
+			t.Fatal(e, ready)
+		}
+	}
+	checkReady("")
+	bot.call("POST", "/api/todos", m{"title": "not allowed", "agent_goahead": true}, nil, 400)
+	bot.call("PATCH", path, m{"agent_goahead": true}, nil, 403)
+	if res, err := ses.CallTool(t.Context(), &mcp.CallToolParams{Name: "update_task", Arguments: m{"id": id, "agent_goahead": true}}); err == nil && !res.IsError {
+		t.Fatal("MCP accepted a go-ahead from an agent")
+	}
+	checkReady("")
+	c.call("PATCH", path, m{"agent_goahead": true}, nil, 200)
+	checkReady("a")
+	if !ready.Todos[0].AgentGoAhead || ready.Todos[0].Day != "" {
+		t.Fatal(ready)
+	}
+	c.call("PATCH", path, m{"agent_goahead": false}, nil, 200)
+	checkReady("")
+	c.call("PATCH", path, m{"agent_goahead": true}, nil, 200)
 	var one struct{ Todo store.Todo }
 	if e := call("update_task", m{"id": id, "list": "today", "urgent": true, "deadline": "2026-12-30"}, &one); e != "" || !one.Todo.Urgent {
 		t.Fatal(e, one)
@@ -731,9 +790,22 @@ func mCP(t *testing.T, a *app) {
 	if e := call("get_inbox", m{}, &list); e != "" || len(list.Todos) != 0 {
 		t.Fatal(e, list)
 	}
+	checkReady("a")
+	a.now = a.now.Add(24 * time.Hour)
+	checkReady("a")
+	if e := call("update_task", m{"id": id, "done": true}, &one); e != "" || one.Todo.AgentGoAhead {
+		t.Fatal(e, one)
+	}
+	checkReady("")
+	if e := call("update_task", m{"id": id, "done": false}, &one); e != "" {
+		t.Fatal(e)
+	}
+	checkReady("")
+	c.call("PATCH", path, m{"agent_goahead": true}, nil, 200)
 	if e := call("delete_task", m{"id": id}, nil); e != "" {
 		t.Fatal(e)
 	}
+	checkReady("")
 	if e := call("get_past", m{}, nil); e != "" {
 		t.Fatal(e)
 	}

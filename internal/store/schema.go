@@ -127,6 +127,8 @@ CREATE TABLE app_tokens (
 	used_at    timestamptz
 );
 CREATE INDEX app_tokens_app ON app_tokens (app);
+`, `
+ALTER TABLE todos ADD COLUMN agent_goahead boolean NOT NULL DEFAULT false;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

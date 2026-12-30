@@ -34,21 +34,22 @@ type Subitem struct {
 }
 
 type Todo struct {
-	ID        int64      `json:"id"`
-	Day       Date       `json:"day"` // empty in the inbox
-	Title     string     `json:"title"`
-	Notes     string     `json:"notes"`
-	Urgent    bool       `json:"urgent"`
-	Keep      bool       `json:"keep"` // goes along to the next day until it is done
-	Done      bool       `json:"done"`
-	DoneAt    *time.Time `json:"done_at"`
-	Deadline  Date       `json:"deadline"`
-	Project   string     `json:"project"`
-	Source    string     `json:"source"`
-	SourceURL string     `json:"source_url"`
-	AddedBy   string     `json:"added_by"`
-	CreatedAt time.Time  `json:"created_at"`
-	Subitems  []Subitem  `json:"subitems"`
+	ID           int64      `json:"id"`
+	Day          Date       `json:"day"` // empty in the inbox
+	Title        string     `json:"title"`
+	Notes        string     `json:"notes"`
+	Urgent       bool       `json:"urgent"`
+	Keep         bool       `json:"keep"` // goes along to the next day until it is done
+	AgentGoAhead bool       `json:"agent_goahead" jsonschema:"the user has given agents the go-ahead to work on this open task"`
+	Done         bool       `json:"done"`
+	DoneAt       *time.Time `json:"done_at"`
+	Deadline     Date       `json:"deadline"`
+	Project      string     `json:"project"`
+	Source       string     `json:"source"`
+	SourceURL    string     `json:"source_url"`
+	AddedBy      string     `json:"added_by"`
+	CreatedAt    time.Time  `json:"created_at"`
+	Subitems     []Subitem  `json:"subitems"`
 }
 
 // NewTodo is what a caller may say about a todo it adds.
@@ -70,15 +71,16 @@ type NewTodo struct {
 // Patch changes the fields that are set. An empty deadline, project, notes or
 // link clears it.
 type Patch struct {
-	Title     *string `json:"title,omitempty"`
-	List      *string `json:"list,omitempty" jsonschema:"move it: today or inbox"`
-	Notes     *string `json:"notes,omitempty" jsonschema:"empty string clears"`
-	Urgent    *bool   `json:"urgent,omitempty"`
-	Keep      *bool   `json:"keep,omitempty" jsonschema:"whether it stays on today's list until it is done, instead of moving to the past when the day ends"`
-	Done      *bool   `json:"done,omitempty"`
-	Deadline  *Date   `json:"deadline,omitempty" jsonschema:"YYYY-MM-DD; empty string clears"`
-	Project   *string `json:"project,omitempty" jsonschema:"empty string clears"`
-	SourceURL *string `json:"source_url,omitempty" jsonschema:"empty string clears"`
+	Title        *string `json:"title,omitempty"`
+	List         *string `json:"list,omitempty" jsonschema:"move it: today or inbox"`
+	Notes        *string `json:"notes,omitempty" jsonschema:"empty string clears"`
+	Urgent       *bool   `json:"urgent,omitempty"`
+	Keep         *bool   `json:"keep,omitempty" jsonschema:"whether it stays on today's list until it is done, instead of moving to the past when the day ends"`
+	AgentGoAhead *bool   `json:"-"` // set by the signed-in user only, never an MCP input
+	Done         *bool   `json:"done,omitempty"`
+	Deadline     *Date   `json:"deadline,omitempty" jsonschema:"YYYY-MM-DD; empty string clears"`
+	Project      *string `json:"project,omitempty" jsonschema:"empty string clears"`
+	SourceURL    *string `json:"source_url,omitempty" jsonschema:"empty string clears"`
 }
 
 type SubPatch struct {
@@ -117,7 +119,7 @@ const (
 // ErrTooManySubitems is the answer to one more than that.
 var ErrTooManySubitems = Invalid(fmt.Sprintf("a todo can have at most %d subitems", MaxSubitems))
 
-const todoColumns = `t.id, coalesce(t.day::text, ''), t.title, t.notes, t.urgent, t.keep, t.done_at IS NOT NULL, t.done_at,
+const todoColumns = `t.id, coalesce(t.day::text, ''), t.title, t.notes, t.urgent, t.keep, t.agent_goahead, t.done_at IS NOT NULL, t.done_at,
 	coalesce(t.deadline::text, ''), t.project, t.source, t.source_url, t.added_by, t.created_at,
 	(SELECT coalesce(json_agg(json_build_object('id', i.id, 'title', i.title, 'done', i.done) ORDER BY i.position, i.id), '[]')
 	 FROM subitems i WHERE i.todo_id = t.id)`
@@ -131,7 +133,7 @@ type querier interface {
 func todos(ctx context.Context, q querier, where string, args ...any) ([]Todo, error) {
 	rows, _ := q.Query(ctx, `SELECT `+todoColumns+` FROM todos t WHERE t.deleted_at IS NULL AND `+where, args...)
 	return pgx.AppendRows([]Todo{}, rows, func(r pgx.CollectableRow) (t Todo, err error) {
-		err = r.Scan(&t.ID, &t.Day, &t.Title, &t.Notes, &t.Urgent, &t.Keep, &t.Done, &t.DoneAt, &t.Deadline, &t.Project,
+		err = r.Scan(&t.ID, &t.Day, &t.Title, &t.Notes, &t.Urgent, &t.Keep, &t.AgentGoAhead, &t.Done, &t.DoneAt, &t.Deadline, &t.Project,
 			&t.Source, &t.SourceURL, &t.AddedBy, &t.CreatedAt, &t.Subitems)
 		return t, err
 	})
@@ -177,9 +179,21 @@ func (s *Store) InInbox(ctx context.Context, u User) ([]Todo, error) {
 	return todos(ctx, s.db, `t.did = $1 AND t.day IS NULL ORDER BY t.id DESC`, u.DID)
 }
 
+// AgentGoAhead lists open tasks the user has offered to agents, including
+// unfinished work from past days.
+func (s *Store) AgentGoAhead(ctx context.Context, u User) ([]Todo, error) {
+	return todos(ctx, s.db, `t.did = $1 AND t.agent_goahead AND t.done_at IS NULL ORDER BY t.id DESC`, u.DID)
+}
+
+// PastQuery prepares a literal, case-insensitive search.
+func PastQuery(query string) (string, error) {
+	q, err := text("query", query, 500, false)
+	return strings.ToLower(q), err
+}
+
 // Past returns up to n finished days before the given one (empty: before
-// today), newest first. Days without todos are skipped.
-func (s *Store) Past(ctx context.Context, u User, before Date, n int) ([]Day, error) {
+// today), newest first. Only matching tasks count toward the page of days.
+func (s *Store) Past(ctx context.Context, u User, before Date, n int, query string) ([]Day, error) {
 	if err := before.Check("before"); err != nil {
 		return nil, err
 	}
@@ -187,9 +201,26 @@ func (s *Store) Past(ctx context.Context, u User, before Date, n int) ([]Day, er
 		before = today
 	}
 	n = min(max(n, 1), MaxPastDays)
-	ts, err := todos(ctx, s.db, `t.did = $1 AND t.day IN (
-			SELECT DISTINCT day FROM todos WHERE did = $1 AND day < $2 AND deleted_at IS NULL ORDER BY day DESC LIMIT $3)
-		ORDER BY t.day DESC, t.position, t.id`, u.DID, before, n)
+	query, err := PastQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	// Rank the matches by day so a page never splits a day. Keep the
+	// indexed lookup for ordinary browsing.
+	where := `t.did = $1 AND t.day IN (
+		SELECT DISTINCT day FROM todos WHERE did = $1 AND day < $2 AND deleted_at IS NULL ORDER BY day DESC LIMIT $3)`
+	args := []any{u.DID, before, n}
+	if query != "" {
+		where = `t.did = $1 AND t.id IN (
+			SELECT id FROM (
+				SELECT id, dense_rank() OVER (ORDER BY day DESC) AS day_number
+				FROM todos x WHERE did = $1 AND day < $2 AND deleted_at IS NULL AND (
+					strpos(lower(concat_ws(chr(10), title, notes, project, source, added_by)), lower($4)) > 0
+					OR EXISTS (SELECT 1 FROM subitems i WHERE i.todo_id = x.id AND strpos(lower(i.title), lower($4)) > 0))
+			) matches WHERE day_number <= $3)`
+		args = append(args, query)
+	}
+	ts, err := todos(ctx, s.db, where+` ORDER BY t.day DESC, t.position, t.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -353,9 +384,10 @@ func (s *Store) Update(ctx context.Context, u User, id int64, p Patch) (t Todo, 
 				color = CASE WHEN $6 <> project THEN 0 ELSE color END, project = coalesce($6, project), source_url = coalesce($7, source_url),
 				deadline = CASE WHEN $8::text IS NULL THEN deadline ELSE nullif($8, '')::date END,
 				keep = coalesce($11, keep),
+				agent_goahead = CASE WHEN coalesce($9, done_at IS NOT NULL) THEN false ELSE coalesce($12, agent_goahead) END,
 				done_at = CASE WHEN $9::boolean IS NULL THEN done_at WHEN $9 THEN coalesce(done_at, $10) END
 			WHERE did = $1 AND id = $2`,
-			u.DID, id, p.Title, p.Notes, p.Urgent, p.Project, p.SourceURL, deadline, p.Done, s.Now(), p.Keep); err != nil {
+			u.DID, id, p.Title, p.Notes, p.Urgent, p.Project, p.SourceURL, deadline, p.Done, s.Now(), p.Keep, p.AgentGoAhead); err != nil {
 			return err
 		}
 		t, err = one(ctx, tx, u.DID, id)
