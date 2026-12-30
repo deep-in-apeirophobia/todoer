@@ -34,11 +34,11 @@
 	});
 	const steps = $derived(todo.subitems.length);
 	const stepsDone = $derived(todo.subitems.filter((s) => s.done).length);
-	// A past todo with nothing inside has nothing to open.
-	const opens = $derived(mode !== "past" || !!(steps || todo.notes || todo.source || todo.added_by || todo.source_url));
+	// Open tasks can always be offered to agents.
+	const opens = $derived(!todo.done || mode !== "past" || !!(steps || todo.notes || todo.source || todo.added_by || todo.source_url));
 	const color = $derived(colorOf(todo.project));
 	const kept = $derived(todo.keep && !todo.done);
-	const hasMeta = $derived(!!(when || kept || todo.project || steps || todo.notes || (mode === "inbox" && todo.added_by)));
+	const hasMeta = $derived(!!(when || kept || todo.agent_goahead || todo.project || steps || todo.notes || (mode === "inbox" && todo.added_by)));
 
 	let row: HTMLElement;
 	/** Brings all of an opened todo into the window. */
@@ -87,6 +87,7 @@
 			<p class="meta">
 				{#if when}<span class={{ late: when.late, soon: when.soon }}>{when.text}</span>{/if}
 				{#if kept}<span>until done</span>{/if}
+				{#if todo.agent_goahead && !todo.done}<span class="goahead">agent-goahead</span>{/if}
 				{#if todo.project}
 					<span><span class="project" dir="auto" data-hl={color}>{todo.project}<Highlight {color} seed={key} /></span></span>
 				{/if}
@@ -224,6 +225,7 @@
 		color: var(--red);
 		font-weight: 600;
 	}
+	.meta .goahead,
 	.meta .soon {
 		color: var(--ink);
 	}

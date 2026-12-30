@@ -3,6 +3,7 @@
 
 import { ApiError, api, onChange, type Day, type Patch, type State, type Subitem, type Todo } from "./api";
 import { localDay } from "./dates";
+import { matches } from "./lists";
 import { go, router } from "./router.svelte";
 import { forget, save, saved } from "./saved";
 
@@ -12,12 +13,15 @@ export interface Toast {
 	undo?: () => void;
 }
 
+function historyPage(query = "") {
+	return { query, days: null as Day[] | null, waiting: !!query, end: false };
+}
+
 export const app = $state({
 	state: null as State | null,
 	inbox: null as Todo[] | null,
-	past: null as Day[] | null,
-	/** There are no days older than the ones in past. */
-	pastEnd: false,
+	history: historyPage(),
+	search: null as ReturnType<typeof historyPage> | null,
 	/** The last read failed. It is tried again. */
 	down: false,
 	/** Why, in words for the user: there is no connection, or the server said
@@ -114,11 +118,12 @@ async function refresh() {
 		// is opened: until then the last copy is shown.
 		const wantInbox = router.path === "/inbox";
 		const wantPast = router.path === "/past";
-		const days = Math.min(MOST, Math.max(PAGE, app.past?.length ?? 0));
+		const page = pastPage();
+		const days = page.waiting ? PAGE : Math.min(MOST, Math.max(PAGE, page.days?.length ?? 0));
 		const [state, inbox, past] = await Promise.all([
 			api.state(),
 			wantInbox ? api.inbox() : null,
-			wantPast ? api.past("", days) : null,
+			wantPast ? api.past("", days, page.query) : null,
 		]);
 		if (mine !== run) return;
 		if (before !== writes || pending || holds) return touch();
@@ -127,21 +132,24 @@ async function refresh() {
 		if (app.state && app.state.storage !== state.storage) {
 			app.open = null;
 			app.inbox = null;
-			app.past = null;
-			app.pastEnd = false;
+			app.history = historyPage();
+			app.search = page.query ? historyPage(page.query) : null;
+			if (wantPast) touch();
 		}
 		app.down = false;
 		app.trouble = "";
 		app.savedAt = 0;
 		app.state = state;
 		if (inbox) app.inbox = inbox;
-		if (past) {
+		if (past && page === pastPage()) {
 			const oldest = past.at(-1)?.day ?? "";
-			const older = past.length === days ? (app.past ?? []).filter((d) => d.day < oldest) : [];
-			if (past.length < days) app.pastEnd = true;
-			app.past = [...past, ...older];
+			const older = !page.waiting && past.length === days ? (page.days ?? []).filter((d) => d.day < oldest) : [];
+			page.waiting = false;
+			if (past.length < days) page.end = true;
+			page.days = [...past, ...older];
+			if (page.query) shareMatches(page.days);
 		}
-		save({ state, inbox: app.inbox, past: app.past });
+		save({ state, inbox: app.inbox, past: app.history.days });
 	} catch (err) {
 		if (mine !== run || signedOut(err)) return;
 		app.down = true;
@@ -159,7 +167,7 @@ function showSaved() {
 	if (!copy) return;
 	app.state = copy.state;
 	app.inbox = copy.inbox;
-	app.past = copy.past;
+	app.history.days = copy.past;
 	app.savedAt = copy.at;
 }
 
@@ -177,17 +185,48 @@ export function retry(): Promise<void> {
 	return refresh();
 }
 
+// A search has its own cursor. Clearing it restores the days already read,
+// and a partial set of matches never replaces the offline copy.
+export const pastPage = () => app.search ?? app.history;
+
+export function searchPast(query: string) {
+	if (query === pastPage().query) return;
+	run++;
+	app.search = query ? historyPage(query) : null;
+	// Show matches in the days we have while the server searches all days.
+	if (app.search && app.history.days) {
+		app.search.days = app.history.days
+			.map(({ day, todos }) => ({ day, todos: todos.filter((t) => matches(t, query)) }))
+			.filter((d) => d.todos.length);
+	}
+	stale = true;
+	settle(query ? 200 : 0);
+}
+
+// Both views use the same task objects so that edits made in search also
+// appear when the search is cleared, including on days beyond the first page.
+function shareMatches(days: Day[]) {
+	if (!app.history.days) return;
+	const byId = new Map(days.flatMap((d) => d.todos.map((t) => [t.id, t] as const)));
+	for (const day of app.history.days) {
+		day.todos = day.todos.map((t) => byId.get(t.id) ?? t);
+	}
+}
+
 /** Loads the next page of older days. */
 export async function older() {
-	const before = app.past?.at(-1)?.day;
-	if (!before || app.pastEnd) return;
+	const page = pastPage();
+	const before = page.days?.at(-1)?.day;
+	if (!before || page.end) return;
 	try {
-		const days = await api.past(before, PAGE);
-		if (days.length < PAGE) app.pastEnd = true;
-		const have = new Set(app.past?.map((d) => d.day));
-		app.past = [...(app.past ?? []), ...days.filter((d) => !have.has(d.day))];
+		const days = await api.past(before, PAGE, page.query);
+		if (page !== pastPage()) return;
+		if (days.length < PAGE) page.end = true;
+		const have = new Set(page.days?.map((d) => d.day));
+		page.days = [...(page.days ?? []), ...days.filter((d) => !have.has(d.day))];
+		if (page.query) shareMatches(page.days);
 	} catch (err) {
-		if (!signedOut(err)) say(told(err) || "Could not load older days.");
+		if (!signedOut(err) && page === pastPage()) say(told(err) || "Could not load older days.");
 	}
 }
 
@@ -196,7 +235,8 @@ export function signedOut(err: unknown): boolean {
 	if (!(err instanceof ApiError) || err.status !== 401) return false;
 	stop();
 	forget();
-	app.state = app.inbox = app.past = null;
+	app.state = app.inbox = app.search = null;
+	app.history = historyPage();
 	app.open = null;
 	// The session may be fine while the user's Bluesky server has ended
 	// todoer's access to the space: the sign-in page says which.
@@ -294,14 +334,14 @@ type Where = "today" | "inbox" | { day: string };
 function listOf(where: Where): Todo[] | undefined {
 	if (where === "today") return app.state?.todos;
 	if (where === "inbox") return app.inbox ?? undefined;
-	return app.past?.find((d) => d.day === where.day)?.todos;
+	return pastPage().days?.find((d) => d.day === where.day)?.todos;
 }
 
 function find(id: number): { todo: Todo; where: Where; index: number } | undefined {
 	const places: [Where, Todo[] | undefined][] = [
 		["today", app.state?.todos],
 		["inbox", app.inbox ?? undefined],
-		...(app.past ?? []).map((d): [Where, Todo[]] => [{ day: d.day }, d.todos]),
+		...(pastPage().days ?? []).map((d): [Where, Todo[]] => [{ day: d.day }, d.todos]),
 	];
 	for (const [where, list] of places) {
 		const index = list?.findIndex((t) => t.id === id) ?? -1;
@@ -314,7 +354,15 @@ function take(id: number): { todo: Todo; where: Where; index: number } | undefin
 	if (!f) return;
 	listOf(f.where)?.splice(f.index, 1);
 	if (f.where === "inbox" && app.state) app.state.counts.inbox--;
-	if (typeof f.where === "object" && app.past) app.past = app.past.filter((d) => d.todos.length > 0);
+	if (typeof f.where === "object") {
+		const { day } = f.where;
+		if (app.search) {
+			const cached = app.history.days?.find((d) => d.day === day);
+			if (cached) cached.todos = cached.todos.filter((t) => t.id !== id);
+			app.search.days = app.search.days?.filter((d) => d.todos.length > 0) ?? null;
+		}
+		app.history.days = app.history.days?.filter((d) => d.todos.length > 0) ?? null;
+	}
 	return f;
 }
 
@@ -347,6 +395,7 @@ export function add(title: string) {
 		notes: "",
 		urgent: false,
 		keep: false,
+		agent_goahead: false,
 		done: false,
 		done_at: null,
 		deadline: "",
@@ -372,7 +421,8 @@ export function add(title: string) {
 export function setDone(id: number, done: boolean) {
 	const todo = find(id)?.todo;
 	if (!todo) return;
-	const was = { done: todo.done, done_at: todo.done_at };
+	const was = { done: todo.done, done_at: todo.done_at, agent_goahead: todo.agent_goahead };
+	if (done) todo.agent_goahead = false;
 	todo.done = done;
 	todo.done_at = done ? new Date().toISOString() : null;
 	write(

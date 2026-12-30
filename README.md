@@ -8,6 +8,10 @@ A handwritten todo list for one day at a time. Agents can write to it too.
 - **Past** gets the list when the day ends, finished or not. You can bring a todo back to today, or mark it to stay on the list until it is done.
 - **Inbox** is where agents put tasks they found in email, Slack, Telegram, Asana and so on. You send the ones you want to today.
 
+Inbox starts grouped by source. You can also sort by project or by the earliest due date, with unassigned or undated tasks last. Search in Inbox or Past looks through titles, notes, steps, projects, sources and agent names. Past searches all days, including those you haven't opened.
+
+Open an unfinished task and check **Agent go-ahead** to let your agents pick it up. Connected agents can call `get_agent_goahead` to find marked tasks across all three lists. Uncheck it to withdraw permission. Finishing a task clears the tag. The tag doesn't start an agent or reserve work for one.
+
 It installs as an app from the browser's menu. Without a connection it opens with the lists as they were last read; changes need a connection.
 
 Each device can turn on notifications in the settings: urgent tasks from agents at once, and at 9 in the morning what is due that day and the next.

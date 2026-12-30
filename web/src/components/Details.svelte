@@ -177,6 +177,22 @@
 		<p class="notes" dir="auto">{todo.notes}</p>
 	{/if}
 
+	{#if !todo.done}
+		<div class="fields">
+			<span class={["goahead", { on: todo.agent_goahead }]}>
+				<Check
+					small
+					checked={todo.agent_goahead ?? false}
+					seed={keyOf(todo.id) + 7}
+					label="Agent go-ahead. Let agents work on this task"
+					onchange={(agent_goahead) => edit(todo.id, { agent_goahead })}
+				>
+					<span aria-hidden="true">Agent go-ahead</span>
+				</Check>
+			</span>
+		</div>
+	{/if}
+
 	{#if from || todo.source_url}
 		<p class="from">
 			{#if from}{from}.{/if}
@@ -267,7 +283,8 @@
 		color: var(--red);
 		font-weight: 600;
 	}
-	.keep.on {
+	.keep.on,
+	.goahead.on {
 		color: var(--ink);
 	}
 	.field {

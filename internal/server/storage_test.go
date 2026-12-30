@@ -131,6 +131,7 @@ func TestMove(t *testing.T) {
 	}
 	st := c.state()
 	c.call("PUT", "/api/today/order", m{"ids": []int64{st.Todos[4].ID, st.Todos[0].ID}}, nil, 204)
+	c.call("PATCH", fmt.Sprintf("/api/todos/%d", st.Todos[0].ID), m{"agent_goahead": true}, nil, 200)
 	c.call("PATCH", fmt.Sprintf("/api/todos/%d", st.Todos[2].ID), m{"done": true}, nil, 200)
 	c.call("PATCH", fmt.Sprintf("/api/subitems/%d", st.Todos[2].Subitems[1].ID), m{"done": true}, nil, 200)
 	mail := m{"title": "mail", "source": "email", "source_ref": "1", "source_url": "https://mail.example/1"}

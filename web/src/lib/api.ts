@@ -16,6 +16,8 @@ export interface Todo {
 	urgent: boolean;
 	/** Stays on today's list, day after day, until it is done. */
 	keep: boolean;
+	/** The user has invited agents to work on this open task. */
+	agent_goahead: boolean;
 	done: boolean;
 	done_at: string | null;
 	deadline: string;
@@ -109,6 +111,8 @@ export interface Patch {
 	notes?: string;
 	urgent?: boolean;
 	keep?: boolean;
+	/** Only the signed-in user can change this. Completing the task clears it. */
+	agent_goahead?: boolean;
 	done?: boolean;
 	deadline?: string;
 	project?: string;
@@ -160,8 +164,8 @@ export const api = {
 	/** Newest first. */
 	inbox: () => call<{ todos: Todo[] }>("GET", "/inbox").then((r) => r.todos),
 	/** Finished days, newest first. Pass the oldest day shown to get older ones. */
-	past: (before = "", days = 14) =>
-		call<{ days: Day[] }>("GET", `/past?days=${days}&before=${before}`).then((r) => r.days),
+	past: (before = "", days = 14, query = "") =>
+		call<{ days: Day[] }>("GET", `/past?days=${days}&before=${before}&q=${encodeURIComponent(query)}`).then((r) => r.days),
 
 	add: (todo: NewTodo) => call<{ todo: Todo }>("POST", "/todos", todo).then((r) => r.todo),
 	/** list: "today" also brings a todo back from a past day. Finishing an
