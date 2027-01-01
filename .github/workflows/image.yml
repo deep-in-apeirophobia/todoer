@@ -34,9 +34,12 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
       # Hosted runners come logged in to Docker Hub with a shared account that
-      # can be rejected; the base images are public.
-      - run: docker logout
-      - run: docker build .
+      # can be rejected; the base images are public. On main, publish builds the
+      # same image, so only pull requests build it here.
+      - if: github.event_name == 'pull_request'
+        run: |
+          docker logout
+          docker build .
   publish:
     needs: test
     if: github.event_name == 'push'
