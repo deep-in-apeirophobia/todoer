@@ -1,8 +1,7 @@
 <script lang="ts">
 	// Copies a todo, or one of its steps, to paste to an agent.
 	import type { Subitem, Todo } from "../lib/api";
-	import { asLink, asText } from "../lib/copy";
-	import { say } from "../lib/store.svelte";
+	import { canLink, copy } from "../lib/clip";
 	import Mark from "./Mark.svelte";
 
 	let { todo, step, size = 20 }: { todo: Todo; step?: Subitem; size?: number } = $props();
@@ -11,8 +10,6 @@
 	let button: HTMLButtonElement;
 	let menu: HTMLElement;
 	let open = $state(false);
-	// The server has yet to give what was just typed its ID.
-	const unsaved = $derived(todo.id < 0 || (step?.id ?? 0) < 0);
 
 	/** Under the button, or over it where there is no room. */
 	function place() {
@@ -36,14 +33,9 @@
 		menu.hidePopover();
 	}
 
-	async function copy(text: string, said: string) {
+	function pick(as: "link" | "text") {
 		menu.hidePopover();
-		try {
-			await navigator.clipboard.writeText(text);
-			say(said);
-		} catch {
-			say("Could not copy.");
-		}
+		copy(as, todo, step);
 	}
 </script>
 
@@ -62,14 +54,8 @@
 		<Mark name="copy" {size} />
 	</button>
 	<div bind:this={menu} id="{uid}-menu" popover="auto" role="group" aria-label="Copy for an agent" {ontoggle}>
-		<button
-			type="button"
-			disabled={unsaved}
-			onclick={() => copy(asLink(todo, `${location.origin}/mcp`, step), "Copied with the MCP link.")}
-		>
-			Copy with MCP link
-		</button>
-		<button type="button" onclick={() => copy(asText(todo, step), "Copied as text.")}>Copy as text</button>
+		<button type="button" disabled={!canLink(todo, step)} onclick={() => pick("link")}>Copy with MCP link</button>
+		<button type="button" onclick={() => pick("text")}>Copy as text</button>
 	</div>
 </span>
 

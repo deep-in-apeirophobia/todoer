@@ -14,6 +14,8 @@ Open an unfinished task and check **Agent go-ahead** to let your agents pick it 
 
 The copy button on an unfinished task or step gives you text to paste to an agent. **Copy with MCP link** names the task and the MCP server, for an agent that is connected: it reads the task with `get_task` and marks it done. **Copy as text** holds the task itself, for any other agent.
 
+On a touch screen, swipe a task left to copy it, or right to delete or dismiss it. Past days only have the copy.
+
 It installs as an app from the browser's menu. Without a connection it opens with the lists as they were last read; changes need a connection.
 
 Each device can turn on notifications in the settings: urgent tasks from agents at once, and at 9 in the morning what is due that day and the next.
