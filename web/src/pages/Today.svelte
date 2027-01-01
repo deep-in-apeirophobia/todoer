@@ -132,7 +132,7 @@
 
 	function rowDown(e: PointerEvent, key: number) {
 		if (e.pointerType !== "mouse") return;
-		if ((e.target as Element).closest("textarea, input, a, [role=checkbox], .tool, .more")) return;
+		if ((e.target as Element).closest("textarea, input, a, [role=checkbox], .tool, .copier, .more")) return;
 		grab(e, key, false);
 	}
 

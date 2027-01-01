@@ -2,13 +2,16 @@
 	// One todo, on any of the lists.
 	import { slide } from "svelte/transition";
 	import type { Todo } from "../lib/api";
+	import { canLink, copy } from "../lib/clip";
 	import { due, dueOn } from "../lib/dates";
 	import { ms } from "../lib/motion";
 	import { app, colorOf, edit, keyOf, remove, setDone, toToday } from "../lib/store.svelte";
 	import Check from "./Check.svelte";
+	import CopyMenu from "./CopyMenu.svelte";
 	import Details from "./Details.svelte";
 	import Highlight from "./Highlight.svelte";
 	import Mark from "./Mark.svelte";
+	import Swipe from "./Swipe.svelte";
 	import Writing from "./Writing.svelte";
 
 	interface Props {
@@ -52,101 +55,123 @@
 	}
 </script>
 
-<div bind:this={row} class={["row", mode, { urgent: todo.urgent, done: todo.done, open, lifted }]}>
-	{#if mode !== "inbox"}
-		<div class="lead">
-			<Check checked={todo.done} seed={key} label={todo.title} onchange={(done) => setDone(todo.id, done)} />
-		</div>
-	{/if}
+{#snippet copies()}
+	<button type="button" aria-label="Copy with MCP link: {todo.title}" disabled={!canLink(todo)} onclick={() => copy("link", todo)}>
+		MCP link
+	</button>
+	<button type="button" aria-label="Copy as text: {todo.title}" onclick={() => copy("text", todo)}>Text</button>
+{/snippet}
 
-	<div class="body">
-		{#if open && mode !== "past"}
-			<div class="title">
-				<Writing
-					text={todo.title}
-					struck={todo.done}
-					underlined={red}
-					seed={key}
-					editable
-					label="Title"
-					onsave={(title) => edit(todo.id, { title })}
-				/>
-			</div>
-		{:else if opens}
-			<button type="button" class="title" aria-expanded={open} onclick={toggle}>
-				{#if todo.urgent}<span class="sr">Urgent: </span>{/if}
-				<Writing text={todo.title} struck={todo.done} underlined={red} seed={key} />
-			</button>
-		{:else}
-			<div class="title">
-				{#if todo.urgent}<span class="sr">Urgent: </span>{/if}
-				<Writing text={todo.title} struck={todo.done} underlined={red} seed={key} />
+{#snippet away()}
+	<button type="button" class="away" onclick={() => remove(todo.id)}>{mode === "inbox" ? "Dismiss" : "Delete"}</button>
+{/snippet}
+
+<Swipe
+	off={open || lifted}
+	left={mode === "past" ? undefined : away}
+	leftWidth={100}
+	right={todo.done ? undefined : copies}
+	rightWidth={176}
+>
+	<div bind:this={row} class={["row", mode, { urgent: todo.urgent, done: todo.done, open, lifted }]}>
+		{#if mode !== "inbox"}
+			<div class="lead">
+				<Check checked={todo.done} seed={key} label={todo.title} onchange={(done) => setDone(todo.id, done)} />
 			</div>
 		{/if}
-		{#if hasMeta && !open}
-			<p class="meta">
-				{#if when}<span class={{ late: when.late, soon: when.soon }}>{when.text}</span>{/if}
-				{#if kept}<span>until done</span>{/if}
-				{#if todo.agent_goahead && !todo.done}<span class="goahead">agent-goahead</span>{/if}
-				{#if todo.project}
-					<span><span class="project" dir="auto" data-hl={color}>{todo.project}<Highlight {color} seed={key} /></span></span>
-				{/if}
-				{#if steps}<span>{stepsDone} of {steps}</span>{/if}
-				{#if todo.notes && mode !== "inbox"}<span>note</span>{/if}
-				{#if mode === "inbox" && todo.added_by}<span>from {todo.added_by}</span>{/if}
-				{#if mode === "inbox" && todo.source_url}
-					<span>
-						<a href={todo.source_url} target="_blank" rel="noreferrer noopener">
-							original<Mark name="out" size={14} />
-						</a>
-					</span>
-				{/if}
-			</p>
-			{#if mode === "inbox" && todo.notes}
-				<p class="peek" dir="auto">{todo.notes}</p>
-			{/if}
-		{/if}
-	</div>
 
-	{#if mode !== "past" || !todo.done}
-	<div class="side">
-		{#if mode === "today"}
-			{#if open}
-				<button type="button" class="tool" aria-label="Close" onclick={toggle}><Mark name="up" /></button>
+		<div class="body">
+			{#if open && mode !== "past"}
+				<div class="title">
+					<Writing
+						text={todo.title}
+						struck={todo.done}
+						underlined={red}
+						seed={key}
+						editable
+						label="Title"
+						onsave={(title) => edit(todo.id, { title })}
+					/>
+				</div>
+			{:else if opens}
+				<button type="button" class="title" aria-expanded={open} onclick={toggle}>
+					{#if todo.urgent}<span class="sr">Urgent: </span>{/if}
+					<Writing text={todo.title} struck={todo.done} underlined={red} seed={key} />
+				</button>
 			{:else}
-				<button
-					type="button"
-					class="tool grip"
-					aria-label="Move {todo.title}. Use the up and down arrow keys."
-					onpointerdown={ongrab}
-					onkeydown={(e) => {
-						if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-						e.preventDefault();
-						onnudge?.(e.key === "ArrowUp" ? -1 : 1);
-					}}
-				>
-					<Mark name="grip" />
-				</button>
+				<div class="title">
+					{#if todo.urgent}<span class="sr">Urgent: </span>{/if}
+					<Writing text={todo.title} struck={todo.done} underlined={red} seed={key} />
+				</div>
 			{/if}
-		{:else}
-			<button type="button" class="send" aria-label="Send to today: {todo.title}" onclick={() => toToday(todo.id)}>
-				Today<Mark name="arrow" size={18} />
-			</button>
-			{#if mode === "inbox"}
-				<button type="button" class="quiet" aria-label="Dismiss: {todo.title}" onclick={() => remove(todo.id)}>
-					Dismiss
-				</button>
+			{#if hasMeta && !open}
+				<p class="meta">
+					{#if when}<span class={{ late: when.late, soon: when.soon }}>{when.text}</span>{/if}
+					{#if kept}<span>until done</span>{/if}
+					{#if todo.agent_goahead && !todo.done}<span class="goahead">agent-goahead</span>{/if}
+					{#if todo.project}
+						<span><span class="project" dir="auto" data-hl={color}>{todo.project}<Highlight {color} seed={key} /></span></span>
+					{/if}
+					{#if steps}<span>{stepsDone} of {steps}</span>{/if}
+					{#if todo.notes && mode !== "inbox"}<span>note</span>{/if}
+					{#if mode === "inbox" && todo.added_by}<span>from {todo.added_by}</span>{/if}
+					{#if mode === "inbox" && todo.source_url}
+						<span>
+							<a href={todo.source_url} target="_blank" rel="noreferrer noopener">
+								original<Mark name="out" size={14} />
+							</a>
+						</span>
+					{/if}
+				</p>
+				{#if mode === "inbox" && todo.notes}
+					<p class="peek" dir="auto">{todo.notes}</p>
+				{/if}
 			{/if}
+		</div>
+
+		{#if mode !== "past" || !todo.done}
+		<div class="side">
+			{#if !todo.done}
+				<span class="copier"><CopyMenu {todo} /></span>
+			{/if}
+			{#if mode === "today"}
+				{#if open}
+					<button type="button" class="tool" aria-label="Close" onclick={toggle}><Mark name="up" /></button>
+				{:else}
+					<button
+						type="button"
+						class="tool grip"
+						aria-label="Move {todo.title}. Use the up and down arrow keys."
+						onpointerdown={ongrab}
+						onkeydown={(e) => {
+							if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+							e.preventDefault();
+							onnudge?.(e.key === "ArrowUp" ? -1 : 1);
+						}}
+					>
+						<Mark name="grip" />
+					</button>
+				{/if}
+			{:else}
+				<button type="button" class="send" aria-label="Send to today: {todo.title}" onclick={() => toToday(todo.id)}>
+					Today<Mark name="arrow" size={18} />
+				</button>
+				{#if mode === "inbox"}
+					<button type="button" class="quiet dismiss" aria-label="Dismiss: {todo.title}" onclick={() => remove(todo.id)}>
+						Dismiss
+					</button>
+				{/if}
+			{/if}
+		</div>
+		{/if}
+
+		{#if open}
+			<div class="more" transition:slide={{ duration: ms(220) }} onintroend={reveal}>
+				<Details {todo} {mode} projects={app.state?.projects ?? []} onclose={toggle} />
+			</div>
 		{/if}
 	</div>
-	{/if}
-
-	{#if open}
-		<div class="more" transition:slide={{ duration: ms(220) }} onintroend={reveal}>
-			<Details {todo} {mode} projects={app.state?.projects ?? []} onclose={toggle} />
-		</div>
-	{/if}
-</div>
+</Swipe>
 
 <style>
 	.row {
@@ -264,9 +289,25 @@
 		opacity: 0.75;
 		transition: opacity 0.15s;
 	}
+	.copier {
+		display: inline-flex;
+		transition: opacity 0.15s;
+	}
+	/* On a touch screen these are behind a swipe, and in the open todo. */
+	@media (hover: none) {
+		.row:not(.open) .copier,
+		.row:not(.open) .dismiss {
+			display: none;
+		}
+	}
 	@media (hover: hover) {
-		.grip {
+		.grip,
+		.row:not(.open) .copier {
 			opacity: 0;
+		}
+		.row:hover .copier,
+		.row .copier:focus-within {
+			opacity: 1;
 		}
 		.row:hover .grip,
 		.grip:focus-visible,

@@ -136,6 +136,15 @@ func (b *book) carry(today store.Date) (kept []store.Record) {
 	return kept
 }
 
+func (s *Space) One(ctx context.Context, u store.User, id int64) (t store.Todo, err error) {
+	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
+		r, err := b.one(id)
+		t = r.Todo
+		return err
+	})
+	return t, err
+}
+
 func (s *Space) OnToday(ctx context.Context, u store.User) (ts []store.Todo, err error) {
 	err = s.use(ctx, u.DID, func(_ context.Context, b *book) error {
 		ts = plain(b.on(u.TodayAt(s.now())))
