@@ -3,6 +3,7 @@
 	import type { Project, Todo } from "../lib/api";
 	import { addStep, colorOf, edit, editStep, keyOf, remove, removeStep, stepKeyOf } from "../lib/store.svelte";
 	import Check from "./Check.svelte";
+	import CopyMenu from "./CopyMenu.svelte";
 	import Highlight from "./Highlight.svelte";
 	import Mark from "./Mark.svelte";
 	import Writing from "./Writing.svelte";
@@ -64,10 +65,13 @@
 							}}
 						/>
 					</div>
+					{#if !sub.done && !todo.done}
+						<CopyMenu {todo} step={sub} size={16} />
+					{/if}
 					{#if !fixed}
 						<button
 							type="button"
-							class="icon"
+							class="icon remove"
 							aria-label="Remove the step {sub.title}"
 							onclick={() => removeStep(todo.id, sub.id)}
 						>
@@ -225,8 +229,9 @@
 	}
 	.steps li {
 		display: grid;
-		grid-template-columns: 40px minmax(0, 1fr) auto;
+		grid-template-columns: 40px minmax(0, 1fr) auto auto;
 		align-items: start;
+		--copy-width: 36px;
 	}
 	.step {
 		padding-block: 10px;
@@ -249,6 +254,9 @@
 		height: 44px;
 		color: var(--pencil);
 	}
+	.remove {
+		grid-column: 4;
+	}
 	.notes {
 		margin: 4px 0 6px;
 		padding-block: 8px;
@@ -262,6 +270,9 @@
 	}
 	/* With a mouse the steps can sit closer together. */
 	@media (hover: hover) and (pointer: fine) {
+		.steps li {
+			--copy-height: 36px;
+		}
 		.step {
 			padding-block: 6px;
 		}

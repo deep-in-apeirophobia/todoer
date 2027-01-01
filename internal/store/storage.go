@@ -32,6 +32,7 @@ type Todos interface {
 	// Tidy brings the lists up to date with the calendar, and colors projects.
 	// It runs before anything else.
 	Tidy(ctx context.Context, u User) error
+	One(ctx context.Context, u User, id int64) (Todo, error)
 	OnToday(ctx context.Context, u User) ([]Todo, error)
 	InInbox(ctx context.Context, u User) ([]Todo, error)
 	AgentGoAhead(ctx context.Context, u User) ([]Todo, error)

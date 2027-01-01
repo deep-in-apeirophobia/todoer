@@ -6,6 +6,7 @@
 	import { ms } from "../lib/motion";
 	import { app, colorOf, edit, keyOf, remove, setDone, toToday } from "../lib/store.svelte";
 	import Check from "./Check.svelte";
+	import CopyMenu from "./CopyMenu.svelte";
 	import Details from "./Details.svelte";
 	import Highlight from "./Highlight.svelte";
 	import Mark from "./Mark.svelte";
@@ -110,6 +111,9 @@
 
 	{#if mode !== "past" || !todo.done}
 	<div class="side">
+		{#if !todo.done}
+			<span class="copier"><CopyMenu {todo} /></span>
+		{/if}
 		{#if mode === "today"}
 			{#if open}
 				<button type="button" class="tool" aria-label="Close" onclick={toggle}><Mark name="up" /></button>
@@ -264,9 +268,25 @@
 		opacity: 0.75;
 		transition: opacity 0.15s;
 	}
+	.copier {
+		display: inline-flex;
+		transition: opacity 0.15s;
+	}
+	/* On a touch screen the words need the room: there it comes with the open
+	   todo. */
+	@media (hover: none) {
+		.today:not(.open) .copier {
+			display: none;
+		}
+	}
 	@media (hover: hover) {
-		.grip {
+		.grip,
+		.row:not(.open) .copier {
 			opacity: 0;
+		}
+		.row:hover .copier,
+		.row .copier:focus-within {
+			opacity: 1;
 		}
 		.row:hover .grip,
 		.grip:focus-visible,

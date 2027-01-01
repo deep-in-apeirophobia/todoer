@@ -169,6 +169,11 @@ func (s *Store) carry(ctx context.Context, u User) error {
 	return err
 }
 
+// One is a todo on any of the lists.
+func (s *Store) One(ctx context.Context, u User, id int64) (Todo, error) {
+	return one(ctx, s.db, u.DID, id)
+}
+
 // OnToday is today's list, in the user's order.
 func (s *Store) OnToday(ctx context.Context, u User) ([]Todo, error) {
 	return todos(ctx, s.db, `t.did = $1 AND t.day = $2 ORDER BY t.position, t.id`, u.DID, s.Today(u))

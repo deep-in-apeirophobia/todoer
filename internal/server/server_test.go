@@ -763,6 +763,10 @@ func mCP(t *testing.T, a *app) {
 	}
 	checkReady("")
 	c.call("PATCH", path, m{"agent_goahead": true}, nil, 200)
+	var got struct{ Todo store.Todo }
+	if e := call("get_task", m{"id": id}, &got); e != "" || got.Todo.ID != id || got.Todo.Title != "a" || len(got.Todo.Subitems) != 1 {
+		t.Fatal(e, got)
+	}
 	checkReady("a")
 	if !ready.Todos[0].AgentGoAhead || ready.Todos[0].Day != "" {
 		t.Fatal(ready)
@@ -806,6 +810,9 @@ func mCP(t *testing.T, a *app) {
 		t.Fatal(e)
 	}
 	checkReady("")
+	if e := call("get_task", m{"id": id}, nil); e != "not found" {
+		t.Fatalf("got %q for a deleted task", e)
+	}
 	if e := call("get_past", m{}, nil); e != "" {
 		t.Fatal(e)
 	}

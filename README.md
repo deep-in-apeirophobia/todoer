@@ -12,6 +12,8 @@ Inbox starts grouped by source. You can also sort by project or by the earliest 
 
 Open an unfinished task and check **Agent go-ahead** to let your agents pick it up. Connected agents can call `get_agent_goahead` to find marked tasks across all three lists. Uncheck it to withdraw permission. Finishing a task clears the tag. The tag doesn't start an agent or reserve work for one.
 
+The copy button on an unfinished task or step gives you text to paste to an agent. **Copy with MCP link** names the task and the MCP server, for an agent that is connected: it reads the task with `get_task` and marks it done. **Copy as text** holds the task itself, for any other agent.
+
 It installs as an app from the browser's menu. Without a connection it opens with the lists as they were last read; changes need a connection.
 
 Each device can turn on notifications in the settings: urgent tasks from agents at once, and at 9 in the morning what is due that day and the next.
