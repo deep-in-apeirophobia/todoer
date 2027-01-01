@@ -3,7 +3,7 @@
 
 import type { Day, State, Todo } from "./api";
 
-const KEY = "todoer.saved";
+export const KEY = "todoer.saved";
 
 export interface Saved {
 	at: number;

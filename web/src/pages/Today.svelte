@@ -175,22 +175,28 @@
 		<span class="weekday">{weekday(s.today)}<Stroke seed={Number(s.today.slice(8))} draw /></span>
 		<span class="date">{dayMonth(s.today, s.today)}</span>
 	</h1>
-	<nav aria-label="Other lists">
-		<a href="/inbox" class="quiet" aria-label={s.counts.inbox > 0 ? `Inbox, ${s.counts.inbox} waiting` : "Inbox"}>
-			Inbox
-			{#if s.counts.inbox > 0}
-				<span class="count">{s.counts.inbox}<Stroke kind="ring" seed={s.counts.inbox} /></span>
-			{/if}
-		</a>
-		<a
-			href="/past"
-			class="quiet"
-			aria-label={s.counts.leftover > 0 ? `Past days, ${s.counts.leftover} left unfinished` : "Past days"}
-		>
-			Past
-			{#if s.counts.leftover > 0}<span class="left">{s.counts.leftover} left</span>{/if}
-		</a>
-	</nav>
+	{#if app.guest}
+		<nav aria-label="Account">
+			<a href="/login" class="quiet">Sign in</a>
+		</nav>
+	{:else}
+		<nav aria-label="Other lists">
+			<a href="/inbox" class="quiet" aria-label={s.counts.inbox > 0 ? `Inbox, ${s.counts.inbox} waiting` : "Inbox"}>
+				Inbox
+				{#if s.counts.inbox > 0}
+					<span class="count">{s.counts.inbox}<Stroke kind="ring" seed={s.counts.inbox} /></span>
+				{/if}
+			</a>
+			<a
+				href="/past"
+				class="quiet"
+				aria-label={s.counts.leftover > 0 ? `Past days, ${s.counts.leftover} left unfinished` : "Past days"}
+			>
+				Past
+				{#if s.counts.leftover > 0}<span class="left">{s.counts.leftover} left</span>{/if}
+			</a>
+		</nav>
+	{/if}
 </header>
 
 {#if todos.length === 0}

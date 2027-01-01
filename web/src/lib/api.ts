@@ -102,6 +102,9 @@ export interface NewTodo {
 	deadline?: string;
 	project?: string;
 	subitems?: string[];
+	/** A name for it that adds it only once: again changes nothing, and returns
+	 *  the todo that is there, with ID 0 if it was deleted. */
+	source_ref?: string;
 }
 
 /** Only the fields sent change. "" clears a deadline, project or notes. */

@@ -22,11 +22,15 @@ Each device can turn on notifications in the settings: urgent tasks from agents 
 
 Todos can have subitems, notes, a deadline and a project. Each project has its own color. The settings have a download of everything, as JSON or CSV.
 
-You sign in with Bluesky.
+## Without signing in
+
+Today works without an account: add, tick, edit, add steps, reorder, delete and undo. The todos are then only in that browser, and go when its site data is cleared. At midnight the unfinished ones stay on the list and the finished ones drop off.
+
+Inbox, Past, the settings, agents and notifications need an account. You sign in with Bluesky, and the todos from that browser then move into the account, onto today's list. Each one stays in the browser until the account has all of it. If that fails, it is tried again.
 
 ## Where the todos are
 
-You choose in the settings, and can change your mind. A move takes everything along.
+With an account, you choose in the settings, and can change your mind. A move takes everything along.
 
 - **In your Bluesky account**, the default for new accounts. Each todo is a record in an [atproto space](https://atproto.com/guides/spaces) on your own server (PDS). The space's policy lets in you and the apps you allow, nobody else. todoer keeps an OAuth session so that your agents can work while you are away. Bluesky ends it after two years, or after three months without use.
 - **On this server**, in Postgres. The app then learns only which account you are, and revokes the OAuth tokens right after sign-in. Accounts whose server does not support spaces start here.
@@ -60,7 +64,7 @@ for d in ~/.agents/skills ~/.claude/skills; do ln -sfn "$PWD/skill/todoer" "$d/t
 cd web && npm install && npm run dev  # the page, with hot reload
 ```
 
-Tests need a Postgres where they can create databases:
+The page's tests run with `npm test` in `web/`. The server's need a Postgres where they can create databases:
 
 ```sh
 TEST_DATABASE_URL=postgres://postgres:dev@127.0.0.1:47933/postgres go test ./...
@@ -74,4 +78,4 @@ Merge to `main`, wait for the image workflow, then from an up-to-date `main`:
 ap deploy
 ```
 
-[`ap.yaml`](ap.yaml) says how it runs. `ALLOWED_DIDS` there is who may sign in. Every table is already keyed by account, so letting other people in means adding their DID, or `*` for everyone.
+[`ap.yaml`](ap.yaml) says how it runs. `ALLOWED_DIDS` there is who may sign in. Everyone else can still use Today without an account. Every table is already keyed by account, so letting other people in means adding their DID, or `*` for everyone.
