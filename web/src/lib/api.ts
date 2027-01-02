@@ -102,6 +102,9 @@ export interface NewTodo {
 	deadline?: string;
 	project?: string;
 	subitems?: string[];
+	/** A name for it that adds it only once: again changes nothing, and returns
+	 *  the todo that is there, with ID 0 if it was deleted. */
+	source_ref?: string;
 }
 
 /** Only the fields sent change. "" clears a deadline, project or notes. */
@@ -205,8 +208,9 @@ export const api = {
 export const exportUrl = (format: "json" | "csv") => `/api/export?format=${format}`;
 
 /** Calls back whenever anything changed, here or through an agent. It also
- *  fires for this page's own writes. Returns a function that stops it. */
-export function onChange(fn: () => void): () => void {
+ *  fires for this page's own writes, and with `late` once it has begun to
+ *  listen. Returns a function that stops it. */
+export function onChange(fn: () => void, late = false): () => void {
 	let events: EventSource;
 	let retry: ReturnType<typeof setTimeout>;
 	const open = (again: boolean) => {
@@ -223,7 +227,7 @@ export function onChange(fn: () => void): () => void {
 			}
 		});
 	};
-	open(false);
+	open(late);
 	return () => {
 		clearTimeout(retry);
 		events.close();

@@ -3,9 +3,11 @@
 
 import { ApiError, api, onChange, type Day, type Patch, type State, type Subitem, type Todo } from "./api";
 import { localDay } from "./dates";
+import { guest, guestState, KEY as GUEST, waiting, wasGuest } from "./guest";
 import { matches } from "./lists";
+import { moveIn } from "./movein";
 import { go, router } from "./router.svelte";
-import { forget, save, saved } from "./saved";
+import { forget, KEY as SAVED, save, saved } from "./saved";
 
 export interface Toast {
 	id: number;
@@ -18,6 +20,8 @@ function historyPage(query = "") {
 }
 
 export const app = $state({
+	/** Nobody is signed in: the list is in this browser only (guest.ts). */
+	guest: false,
 	state: null as State | null,
 	inbox: null as Todo[] | null,
 	history: historyPage(),
@@ -72,6 +76,9 @@ function bear<T extends { id: number }>(keys: Keys, id: number, made: Promise<T 
 	born.set(id, p);
 }
 
+/** Where changes to today's list go. */
+const lists = () => (app.guest ? guest : api);
+
 // --- Reading ---
 // A change anywhere marks what is shown as stale. It is read again once
 // nothing is being sent, dragged or held, so the page never jumps back to an
@@ -111,6 +118,10 @@ function settle(wait = 60) {
 async function refresh() {
 	if (pending || holds || router.path === "/login") return;
 	stale = false;
+	if (app.guest) {
+		app.state = guestState();
+		return;
+	}
 	const mine = ++run;
 	const before = writes;
 	try {
@@ -150,8 +161,19 @@ async function refresh() {
 			if (page.query) shareMatches(page.days);
 		}
 		save({ state, inbox: app.inbox, past: app.history.days });
+		// What changed since the answer went unheard, so it is read again.
+		if (!listening) listen(true);
+		bringGuestTodos();
 	} catch (err) {
 		if (mine !== run || signedOut(err)) return;
+		// A guest's list needs no server. If our server had words for what is
+		// wrong, it knows the user.
+		const known = err instanceof ApiError && told(err);
+		if (!app.state && !known && !saved() && wasGuest() && router.path === "/") {
+			beGuest();
+			whoLater();
+			return;
+		}
 		app.down = true;
 		if (!app.state) showSaved();
 		app.trouble = told(err);
@@ -173,6 +195,7 @@ function showSaved() {
 
 /** What went wrong, if there are words for it that the user can read. */
 export function told(err: unknown): string {
+	if (app.guest) return ""; // it was not the connection
 	if (!navigator.onLine && !(err instanceof ApiError)) return "You are offline.";
 	if (!(err instanceof ApiError) || err.status !== 502 || !err.message) return "";
 	return /[.!?]$/.test(err.message) ? err.message : err.message + ".";
@@ -230,11 +253,18 @@ export async function older() {
 	}
 }
 
-/** True if the error means the session is over; the sign-in page follows. */
+/** True if the error means nobody is signed in. Where somebody was, or the
+ *  page needs an account, the sign-in page follows. Anyone else is a guest. */
 export function signedOut(err: unknown): boolean {
 	if (!(err instanceof ApiError) || err.status !== 401) return false;
+	const was = (app.state && !app.guest) || saved();
+	if (!was && err.reason !== "sign_in_again" && router.path === "/") {
+		beGuest();
+		return true;
+	}
 	stop();
 	forget();
+	app.guest = false;
 	app.state = app.inbox = app.search = null;
 	app.history = historyPage();
 	app.open = null;
@@ -244,31 +274,124 @@ export function signedOut(err: unknown): boolean {
 	return true;
 }
 
+// --- Guests ---
+
+function beGuest() {
+	app.guest = true;
+	app.down = false;
+	app.trouble = "";
+	app.state = guestState();
+}
+
+let whoTimer: ReturnType<typeof setTimeout> | undefined;
+function whoLater(wait = 30_000) {
+	clearTimeout(whoTimer);
+	whoTimer = setTimeout(who, wait);
+}
+
+/** What is being typed in an open todo is saved by leaving it. */
+function leaveField() {
+	if (app.open !== null) (document.activeElement as HTMLElement | null)?.blur();
+}
+
+/** Looks whether the guest has signed in since, in another tab. */
+async function who() {
+	if (!app.guest || router.path === "/login") return;
+	let state: State;
+	try {
+		state = await api.state();
+	} catch (err) {
+		if (!(err instanceof ApiError) || err.status !== 401) whoLater();
+		else if (err.reason) signedOut(err);
+		return;
+	}
+	if (!app.guest) return;
+	// That has to reach the guest's list before the account's takes its place.
+	leaveField();
+	if (pending || holds) return whoLater(1000);
+	app.guest = false;
+	app.open = app.toast = null;
+	app.state = state;
+	touch();
+}
+
+let moving = false;
+let moveAfter = 0;
+let moveWait = 30_000;
+
+/** Moves what was written here before signing in into the account. */
+async function bringGuestTodos() {
+	if (moving || Date.now() < moveAfter || !waiting().length) return;
+	moving = true;
+	const done = await moveIn(api).catch((error) => ({ added: 0, left: waiting().length, error }));
+	moving = false;
+	touch();
+	if (done?.error && signedOut(done.error)) return;
+	const todos = (n: number) => (n === 1 ? "1 todo" : `${n} todos`);
+	const added = done?.added ? `Added ${todos(done.added)} from this browser.` : "";
+	if (done?.left === 0) {
+		if (added) say(added);
+		return;
+	}
+	// Another tab is at it, or it failed: then it is tried less and less often.
+	const wait = done ? moveWait : 2000;
+	moveAfter = Date.now() + wait;
+	setTimeout(touch, wait + 100);
+	if (!done) return;
+	moveWait = Math.min(moveWait * 2, 3_600_000);
+	say(`${added} Could not add ${todos(done.left)} from this browser yet. Nothing is lost, and it will be tried again.`.trim());
+}
+
 // --- Staying current ---
 
 let started = false;
+let listening = false;
 let unsubscribe = () => {};
 let lastDay = localDay();
 let clock: ReturnType<typeof setInterval> | undefined;
 
-function listen() {
+function listen(late = false) {
 	unsubscribe();
-	unsubscribe = onChange(touch);
+	unsubscribe = onChange(touch, late);
+	listening = true;
 }
 
 function onVisible() {
 	if (document.visibilityState !== "visible") return;
 	// A phone may have dropped the stream while the page was away.
-	listen();
+	if (listening) listen();
 	touch();
+	who();
+}
+
+function onOnline() {
+	touch();
+	who();
+}
+
+/** Another tab changed the guest's list, or signed in. */
+function onStorage(e: StorageEvent) {
+	if (!app.guest) return;
+	if (e.key === SAVED && e.newValue) {
+		// The other tab moves the todos now.
+		leaveField();
+		who();
+	} else if (e.key === GUEST || e.key === null) touch();
 }
 
 export function start() {
-	if (started) return;
+	if (started) {
+		// Back from the sign-in page.
+		touch();
+		who();
+		return;
+	}
 	started = true;
-	listen();
+	// Without a kept copy it is not known yet whether anyone is signed in.
+	if (saved()) listen();
 	document.addEventListener("visibilitychange", onVisible);
-	window.addEventListener("online", touch);
+	window.addEventListener("online", onOnline);
+	window.addEventListener("storage", onStorage);
 	// The list belongs to a day: at midnight it is another list.
 	clock = setInterval(() => {
 		const day = localDay();
@@ -284,12 +407,14 @@ export function start() {
 
 function stop() {
 	if (!started) return;
-	started = false;
+	started = listening = false;
 	unsubscribe();
+	clearTimeout(whoTimer);
 	clearInterval(clock);
 	clearTimeout(timer);
 	document.removeEventListener("visibilitychange", onVisible);
-	window.removeEventListener("online", touch);
+	window.removeEventListener("online", onOnline);
+	window.removeEventListener("storage", onStorage);
 }
 
 // --- Messages ---
@@ -407,7 +532,7 @@ export function add(title: string) {
 		subitems: [],
 	});
 	const made = write(
-		() => inTurn(() => api.add({ title, list: "today" })),
+		() => inTurn(() => lists().add({ title, list: "today" })),
 		() => take(id),
 		`Could not add “${brief(title)}”.`,
 	);
@@ -426,7 +551,7 @@ export function setDone(id: number, done: boolean) {
 	todo.done = done;
 	todo.done_at = done ? new Date().toISOString() : null;
 	write(
-		() => real(id).then((id) => api.update(id, { done })),
+		() => real(id).then((id) => lists().update(id, { done })),
 		() => Object.assign(todo, was),
 		done ? "Could not tick that off." : "Could not untick that.",
 	);
@@ -438,7 +563,7 @@ export function edit(id: number, patch: Omit<Patch, "list" | "done">) {
 	const was = Object.fromEntries(Object.keys(patch).map((k) => [k, todo[k as keyof Todo]]));
 	Object.assign(todo, patch);
 	write(
-		() => real(id).then((id) => api.update(id, patch)),
+		() => real(id).then((id) => lists().update(id, patch)),
 		() => Object.assign(todo, was),
 		"Could not save that change.",
 	);
@@ -452,7 +577,7 @@ export function reorder(ids: number[]) {
 	const by = new Map(was.map((t) => [t.id, t]));
 	s.todos = [...ids.flatMap((id) => by.get(id) ?? []), ...was.filter((t) => !ids.includes(t.id))];
 	write(
-		() => Promise.all(ids.map(real)).then((ids) => api.reorder(ids)),
+		() => Promise.all(ids.map(real)).then((ids) => lists().reorder(ids)),
 		() => {
 			if (app.state) app.state.todos = was;
 		},
@@ -467,14 +592,14 @@ export function remove(id: number) {
 	const { todo, where, index } = f;
 	if (app.open === keyOf(id)) app.open = null;
 	const gone = write(
-		() => real(id).then((id) => api.remove(id).then(() => id)),
+		() => real(id).then((id) => lists().remove(id).then(() => id)),
 		() => put(todo, where, index),
 		where === "inbox" ? "Could not dismiss that." : "Could not delete that.",
 	);
 	say(where === "inbox" ? "Dismissed." : "Deleted.", () => {
 		put(todo, where, index);
 		write(
-			() => gone.then((id) => (id ? api.restore(id) : undefined)),
+			() => gone.then((id) => (id ? lists().restore(id) : undefined)),
 			() => take(todo.id),
 			"Could not bring that back.",
 		);
@@ -537,7 +662,7 @@ export function addStep(todo: number, title: string) {
 	const id = temp--;
 	t.subitems.push({ id, title, done: false });
 	const made = write(
-		() => inTurn(() => real(todo).then((todo) => api.addSubitem(todo, title))),
+		() => inTurn(() => real(todo).then((todo) => lists().addSubitem(todo, title))),
 		() => {
 			t.subitems = t.subitems.filter((s) => s.id !== id);
 		},
@@ -556,7 +681,7 @@ export function editStep(todo: number, id: number, patch: { title?: string; done
 	const was = { title: f.sub.title, done: f.sub.done };
 	Object.assign(f.sub, patch);
 	write(
-		() => real(id).then((id) => api.updateSubitem(id, patch)),
+		() => real(id).then((id) => lists().updateSubitem(id, patch)),
 		() => Object.assign(f.sub, was),
 		"Could not save that change.",
 	);
@@ -567,7 +692,7 @@ export function removeStep(todo: number, id: number) {
 	if (!f) return;
 	f.todo.subitems.splice(f.index, 1);
 	write(
-		() => real(id).then((id) => api.removeSubitem(id)),
+		() => real(id).then((id) => lists().removeSubitem(id)),
 		() => f.todo.subitems.splice(Math.min(f.index, f.todo.subitems.length), 0, f.sub),
 		"Could not remove that step.",
 	);

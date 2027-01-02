@@ -1,10 +1,11 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import { cubicOut } from "svelte/easing";
 	import Slip from "./components/Slip.svelte";
 	import Stroke from "./components/Stroke.svelte";
 	import { ms } from "./lib/motion";
 	import { resume } from "./lib/push";
-	import { router } from "./lib/router.svelte";
+	import { go, router } from "./lib/router.svelte";
 	import { forget } from "./lib/saved";
 	import { app, retry, start } from "./lib/store.svelte";
 	import Connect from "./pages/Connect.svelte";
@@ -54,8 +55,13 @@
 	}
 
 	$effect(() => {
-		if (signedIn) start();
+		// Only the page decides this, not the lists that start() looks at.
+		if (signedIn) untrack(start);
 		else forget(); // signing out leads here
+	});
+	// A guest has today's list and nothing else.
+	$effect(() => {
+		if (app.guest && here && signedIn && router.path !== "/") go("/login", true);
 	});
 	$effect(() => {
 		document.title = here ? `${here.title} · todoer` : "todoer";
@@ -108,11 +114,16 @@
 			</main>
 			{#if signedIn && app.state}
 				<footer>
-					<span class="who">{app.state.user.handle}</span>
-					{#if router.path !== "/settings"}<a class="quiet" href="/settings">Settings</a>{/if}
-					<form method="post" action="/auth/logout">
-						<button class="quiet">Sign out</button>
-					</form>
+					{#if app.guest}
+						<span class="who">These todos are only in this browser.</span>
+						<a class="quiet" href="/login">Sign in</a>
+					{:else}
+						<span class="who">{app.state.user.handle}</span>
+						{#if router.path !== "/settings"}<a class="quiet" href="/settings">Settings</a>{/if}
+						<form method="post" action="/auth/logout">
+							<button class="quiet">Sign out</button>
+						</form>
+					{/if}
 				</footer>
 			{/if}
 		</div>

@@ -60,6 +60,10 @@
 	{#if error}
 		<p class="error" role="alert">{error}</p>
 	{/if}
+	<!-- While the server wants a new sign-in, every page leads back here. -->
+	{#if code !== "sign_in_again"}
+		<a href="/" class="quiet without">Use it without signing in</a>
+	{/if}
 </div>
 
 <style>
@@ -94,6 +98,9 @@
 	input {
 		width: 100%;
 		margin-bottom: 22px;
+	}
+	.without {
+		margin: 18px 0 0 -10px;
 	}
 	.error {
 		max-width: 26em;

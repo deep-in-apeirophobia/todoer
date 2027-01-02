@@ -1,7 +1,7 @@
 <script lang="ts">
 	// What is inside a todo: steps, notes, and the optional things.
 	import type { Project, Todo } from "../lib/api";
-	import { addStep, colorOf, edit, editStep, keyOf, remove, removeStep, stepKeyOf } from "../lib/store.svelte";
+	import { addStep, app, colorOf, edit, editStep, keyOf, remove, removeStep, stepKeyOf } from "../lib/store.svelte";
 	import Check from "./Check.svelte";
 	import CopyMenu from "./CopyMenu.svelte";
 	import Highlight from "./Highlight.svelte";
@@ -181,7 +181,9 @@
 		<p class="notes" dir="auto">{todo.notes}</p>
 	{/if}
 
-	{#if !todo.done}
+	{#if app.guest}
+		<p class="from"><a href="/login">Sign in to let agents work on your todos</a></p>
+	{:else if !todo.done}
 		<div class="fields">
 			<span class={["goahead", { on: todo.agent_goahead }]}>
 				<Check
