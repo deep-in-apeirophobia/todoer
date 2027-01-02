@@ -34,6 +34,11 @@ function account() {
 		return todos.at(-1);
 	});
 	server.update = call("update", (id, patch) => Object.assign(todos.find((t) => t.id === id), patch));
+	server.addSubitem = call("addSubitem", (todo, title) => {
+		const t = todos.find((t) => t.id === todo);
+		t.subitems.push({ id: ++id, title, done: false });
+		return t;
+	});
 	server.updateSubitem = call("updateSubitem", (id, patch) => Object.assign(todos.flatMap((t) => t.subitems).find((s) => s.id === id), patch));
 	return server;
 }
@@ -100,12 +105,14 @@ test("Finished todos move only on their day, unless a move had begun", async () 
 			if (name === "update") throw fail(502);
 		};
 		assert.equal((await moveIn(server)).left, 2);
+		await done("Later");
+		assert.equal((await moveIn(server)).left, 3);
 		mock.timers.setTime(new Date(2027, 0, 3, 12).getTime());
 		assert.deepEqual(titles(), []);
 		await guest.add({ title: "Third", list: "today" });
 		server.broken = () => {};
-		assert.equal((await moveIn(server)).added, 3);
-		assert.deepEqual(server.todos.map((t) => [t.title, t.done]), [["First", true], ["Second", true], ["Third", false]]);
+		assert.equal((await moveIn(server)).added, 4);
+		assert.deepEqual(server.todos.map((t) => [t.title, t.done]), [["First", true], ["Second", true], ["Later", true], ["Third", false]]);
 	} finally {
 		mock.timers.reset();
 	}
@@ -171,7 +178,7 @@ test("One todo that is refused does not hold up the others", async () => {
 	assert.deepEqual(waiting().map((t) => t.title), ["Trip"]);
 });
 
-test("A todo changed here after a broken-off move is not lost", async () => {
+test("A todo changed here after a broken-off move takes the changes along", async () => {
 	const a = await fill();
 	const server = account();
 	server.broken = (name) => {
@@ -179,10 +186,24 @@ test("A todo changed here after a broken-off move is not lost", async () => {
 	};
 	await moveIn(server);
 	server.broken = () => {};
-	await guest.update(a.id, { title: "Long trip" });
+	await guest.update(a.id, { title: "Long trip", done: false });
+	await guest.addSubitem(a.id, "Book");
+	assert.equal((await moveIn(server)).left, 0);
+	assert.deepEqual(server.todos.map((t) => [t.title, t.done]), [["Long trip", false], ["Call", false]]);
+	assert.deepEqual(server.todos[0].subitems.map((s) => [s.title, s.done]), [["Pack", false], ["Pack", true], ["Book", false]]);
+});
+
+test("What was changed in the account since a broken-off move stays", async () => {
+	await fill();
+	const server = account();
+	server.broken = (name) => {
+		if (name === "update") throw fail(502);
+	};
 	await moveIn(server);
-	assert.deepEqual(server.todos.map((t) => t.title), ["Trip", "Long trip", "Call"]);
-	assert.equal(server.todos[1].done, true);
+	server.broken = () => {};
+	server.todos[0].title = "My trip";
+	assert.equal((await moveIn(server)).left, 0);
+	assert.deepEqual(server.todos.map((t) => [t.title, t.done]), [["My trip", true], ["Call", false]]);
 });
 
 test("A todo changed in another tab while it is sent is sent again", async () => {
@@ -192,10 +213,10 @@ test("A todo changed in another tab while it is sent is sent again", async () =>
 	server.after = () => {
 		if (once) return;
 		once = true;
-		guest.update(t.id, { done: true });
+		guest.update(t.id, { title: "Call mum", done: true });
 	};
 	assert.deepEqual(await moveIn(server), { added: 1, left: 0, error: undefined });
-	assert.deepEqual(server.todos.map((t) => [t.title, t.done]), [["Call", true]]);
+	assert.deepEqual(server.todos.map((t) => [t.title, t.done]), [["Call mum", true]]);
 });
 
 test("A todo the account has since deleted stays deleted", async () => {

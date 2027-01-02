@@ -13,6 +13,8 @@ export interface Kept extends Todo {
 	ref: string;
 	/** A move into an account has begun, so the server may have it already. */
 	tried?: boolean;
+	/** It was changed since, so what the server has may be out of date. */
+	changed?: boolean;
 }
 
 interface Book {
@@ -67,28 +69,20 @@ function clean<T extends Patch>(patch: T): T {
 const newId = (book: Book) =>
 	Math.max(Date.now(), ...book.todos.flatMap((t) => [t.id, ...t.subitems.map((s) => s.id)]).map((id) => id + 1));
 
-/** Changes one todo. If the server may have it as it was, only ticks are
- *  brought along on the next try (movein.ts). After any other change it counts
- *  as another todo, so that the change is not lost. */
-function change(find: (t: Kept) => boolean, fn: (t: Kept, book: Book) => void, ticked = false): Todo {
+function change(find: (t: Kept) => boolean, fn: (t: Kept, book: Book) => void): Todo {
 	const book = read();
 	const todo = book.todos.find(find);
 	if (!todo) throw new Error("no such todo");
 	fn(todo, book);
-	if (todo.tried && !ticked) {
-		todo.ref = crypto.randomUUID();
-		delete todo.tried;
-	}
+	if (todo.tried) todo.changed = true;
 	write(book);
 	return todo;
 }
 
-function changeStep(id: number, fn: (t: Kept, step: Subitem) => void, ticked = false): Todo {
+function changeStep(id: number, fn: (t: Kept, step: Subitem) => void): Todo {
 	const has = (t: Kept) => t.subitems.some((s) => s.id === id);
-	return change(has, (t) => fn(t, t.subitems.find((s) => s.id === id)!), ticked);
+	return change(has, (t) => fn(t, t.subitems.find((s) => s.id === id)!));
 }
-
-const onlyTicks = (patch: { done?: boolean }) => patch.done === true && Object.keys(patch).length === 1;
 
 // Deleted in this tab, for undo.
 const deleted = new Map<number, { todo: Kept; index: number }>();
@@ -127,7 +121,7 @@ export const guest = {
 			if (p.done !== undefined) t.done_at = p.done ? new Date().toISOString() : null;
 			if (p.project && !book.projects.includes(p.project)) book.projects.push(p.project);
 		};
-		return change((t) => t.id === id, fn, onlyTicks(p));
+		return change((t) => t.id === id, fn);
 	},
 	async remove(id: number): Promise<void> {
 		const book = read();
@@ -164,7 +158,7 @@ export const guest = {
 	},
 	async updateSubitem(id: number, patch: { title?: string; done?: boolean }): Promise<Todo> {
 		const p = clean(patch);
-		return changeStep(id, (_, step) => Object.assign(step, p), onlyTicks(p));
+		return changeStep(id, (_, step) => Object.assign(step, p));
 	},
 	async removeSubitem(id: number): Promise<Todo> {
 		return changeStep(id, (t, step) => t.subitems.splice(t.subitems.indexOf(step), 1));
@@ -210,7 +204,7 @@ export const waiting = (): Kept[] => read().todos;
 export function trying(todo: Kept): Kept {
 	const book = read();
 	const mine = book.todos.find((t) => t.id === todo.id);
-	if (!mine || mine.tried) return mine ?? todo;
+	if (!mine || book.todos.every((t) => t.tried)) return mine ?? todo;
 	try {
 		write({ ...book, todos: book.todos.map((t) => ({ ...t, tried: true })) });
 	} catch {

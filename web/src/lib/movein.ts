@@ -5,7 +5,7 @@
 import type { api } from "./api";
 import { KEY, moved, trying, waiting, type Kept } from "./guest.ts";
 
-type Server = Pick<typeof api, "add" | "update" | "updateSubitem">;
+type Server = Pick<typeof api, "add" | "update" | "addSubitem" | "updateSubitem">;
 
 export interface Moved {
 	added: number;
@@ -17,21 +17,24 @@ export interface Moved {
 
 /** Sends one todo. Returns false if the account had it and has deleted it. */
 async function send(server: Server, todo: Kept): Promise<boolean> {
-	const { title, notes, urgent, keep, deadline, project, ref } = todo;
+	const { title, notes, urgent, keep, deadline, project, done, ref } = todo;
 	const subitems = todo.subitems.map((s) => s.title);
 	// If the account has this ref, this changes nothing and returns what it has.
 	const there = await server.add({ title, notes, urgent, keep, deadline, project, subitems, list: "today", source_ref: ref });
 	if (!there.id) return false;
-	// Steps are found by their title: the user may have changed them there
-	// since an earlier try.
+	// Without a change here, only ticks can be missing there. Anything else
+	// that differs, the user changed there since an earlier try.
+	const { changed } = todo;
+	// Steps are found by their title. None is removed there.
 	const steps = [...there.subitems];
 	for (const step of todo.subitems) {
 		const i = steps.findIndex((s) => s.title === step.title);
-		if (i < 0) continue;
-		const [s] = steps.splice(i, 1);
-		if (step.done && !s.done) await server.updateSubitem(s.id, { done: true });
+		let s = i < 0 ? undefined : steps.splice(i, 1)[0];
+		if (!s && changed) s = (await server.addSubitem(there.id, step.title)).subitems.at(-1);
+		if (s && s.done !== step.done && (step.done || changed)) await server.updateSubitem(s.id, { done: step.done });
 	}
-	if (todo.done && !there.done) await server.update(there.id, { done: true });
+	if (changed) await server.update(there.id, { title, notes, urgent, keep, deadline, project, done });
+	else if (done && !there.done) await server.update(there.id, { done });
 	return true;
 }
 

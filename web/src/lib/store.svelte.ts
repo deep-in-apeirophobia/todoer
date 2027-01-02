@@ -289,6 +289,11 @@ function whoLater(wait = 30_000) {
 	whoTimer = setTimeout(who, wait);
 }
 
+/** What is being typed in an open todo is saved by leaving it. */
+function leaveField() {
+	if (app.open !== null) (document.activeElement as HTMLElement | null)?.blur();
+}
+
 /** Looks whether the guest has signed in since, in another tab. */
 async function who() {
 	if (!app.guest || router.path === "/login") return;
@@ -301,9 +306,8 @@ async function who() {
 		return;
 	}
 	if (!app.guest) return;
-	// What is being typed in an open todo is saved by leaving it. It has to
-	// reach the guest's list before the account's takes its place.
-	if (app.open !== null) (document.activeElement as HTMLElement | null)?.blur();
+	// That has to reach the guest's list before the account's takes its place.
+	leaveField();
 	if (pending || holds) return whoLater(1000);
 	app.guest = false;
 	app.open = app.toast = null;
@@ -368,8 +372,11 @@ function onOnline() {
 /** Another tab changed the guest's list, or signed in. */
 function onStorage(e: StorageEvent) {
 	if (!app.guest) return;
-	if (e.key === SAVED && e.newValue) who();
-	else if (e.key === GUEST || e.key === null) touch();
+	if (e.key === SAVED && e.newValue) {
+		// The other tab moves the todos now.
+		leaveField();
+		who();
+	} else if (e.key === GUEST || e.key === null) touch();
 }
 
 export function start() {
