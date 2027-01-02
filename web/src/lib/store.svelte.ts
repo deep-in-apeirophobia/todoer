@@ -304,9 +304,10 @@ async function who() {
 		return;
 	}
 	if (!app.guest) return;
-	if (pending || holds) return whoLater(1000);
-	// What is being typed in an open todo is saved by leaving it.
+	// What is being typed in an open todo is saved by leaving it. It has to
+	// reach the guest's list before the account's takes its place.
 	if (app.open !== null) (document.activeElement as HTMLElement | null)?.blur();
+	if (pending || holds) return whoLater(1000);
 	app.guest = false;
 	app.open = app.toast = null;
 	app.state = state;
@@ -321,13 +322,9 @@ let moveWait = 30_000;
 async function bringGuestTodos() {
 	if (moving || Date.now() < moveAfter || !waiting().length) return;
 	moving = true;
-	// The lists are read again once all of it is there.
-	pending++;
 	const done = await moveIn(api).catch((error) => ({ added: 0, left: waiting().length, error }));
-	pending--;
 	moving = false;
-	stale = true;
-	settle();
+	touch();
 	if (done?.error && signedOut(done.error)) return;
 	const todos = (n: number) => (n === 1 ? "1 todo" : `${n} todos`);
 	const added = done?.added ? `Added ${todos(done.added)} from this browser.` : "";

@@ -87,6 +87,30 @@ test("At midnight, open todos stay and finished ones drop off", async () => {
 	}
 });
 
+test("Finished todos move only on their day, unless a move had begun", async () => {
+	mock.timers.enable({ apis: ["Date"], now: new Date(2027, 0, 1, 12) });
+	try {
+		const done = async (title) => guest.update((await guest.add({ title, list: "today" })).id, { done: true });
+		await done("Monday");
+		mock.timers.setTime(new Date(2027, 0, 2, 12).getTime());
+		await done("First");
+		await done("Second");
+		const server = account();
+		server.broken = (name) => {
+			if (name === "update") throw fail(502);
+		};
+		assert.equal((await moveIn(server)).left, 2);
+		mock.timers.setTime(new Date(2027, 0, 3, 12).getTime());
+		assert.deepEqual(titles(), []);
+		await guest.add({ title: "Third", list: "today" });
+		server.broken = () => {};
+		assert.equal((await moveIn(server)).added, 3);
+		assert.deepEqual(server.todos.map((t) => [t.title, t.done]), [["First", true], ["Second", true], ["Third", false]]);
+	} finally {
+		mock.timers.reset();
+	}
+});
+
 /** Two todos: one finished with a finished step, and one open. */
 async function fill() {
 	const a = await guest.add({ title: "Trip", list: "today" });

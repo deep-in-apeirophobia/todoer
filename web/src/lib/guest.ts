@@ -11,7 +11,7 @@ export const KEY = "todoer.guest";
 export interface Kept extends Todo {
 	/** Names the todo to the server, which adds each name once. */
 	ref: string;
-	/** The server may have it already: adding it was tried. */
+	/** A move into an account has begun, so the server may have it already. */
 	tried?: boolean;
 }
 
@@ -24,10 +24,16 @@ interface Book {
 const COLORS = 8;
 const MOST_STEPS = 100;
 
+/** Finished on an earlier day. */
+const old = (t: Kept) => !!t.done_at && localDay(new Date(t.done_at)) < localDay();
+
+/** Old todos drop off, unless they are on their way into an account. */
 function read(): Book {
 	try {
 		const book = JSON.parse(localStorage.getItem(KEY) ?? "null");
-		if (Array.isArray(book?.todos)) return { todos: book.todos, projects: book.projects ?? [] };
+		if (Array.isArray(book?.todos)) {
+			return { todos: book.todos.filter((t: Kept) => t.tried || !old(t)), projects: book.projects ?? [] };
+		}
 	} catch {
 		// Not allowed or not readable, so there is nothing.
 	}
@@ -166,18 +172,11 @@ export const guest = {
 };
 
 /** The page's state for a guest. What is open stays on today's list from day
- *  to day; what was finished on an earlier day is dropped. */
+ *  to day; what was finished on an earlier day is gone. */
 export function guestState(): State {
 	const today = localDay();
 	const book = read();
-	const todos = book.todos.filter((t) => !t.done || !t.done_at || localDay(new Date(t.done_at)) >= today);
-	if (todos.length < book.todos.length) {
-		try {
-			write({ ...book, todos });
-		} catch {
-			// It is dropped again next time.
-		}
-	}
+	const todos = book.todos.filter((t) => !old(t));
 	const projects = book.projects
 		.map((name, i) => ({ name, color: i % COLORS }))
 		.filter((p) => todos.some((t) => t.project === p.name))
@@ -206,19 +205,19 @@ export function wasGuest(): boolean {
 /** What is still to move, in the guest's order. */
 export const waiting = (): Kept[] => read().todos;
 
-/** Notes that the server may get this todo from now on. */
+/** Notes that the server may get this todo from now on, and the rest after it:
+ *  if the move breaks off, none of them drops off at midnight. */
 export function trying(todo: Kept): Kept {
 	const book = read();
 	const mine = book.todos.find((t) => t.id === todo.id);
 	if (!mine || mine.tried) return mine ?? todo;
-	mine.tried = true;
 	try {
-		write(book);
+		write({ ...book, todos: book.todos.map((t) => ({ ...t, tried: true })) });
 	} catch {
 		// A full browser must still be able to empty itself.
-		delete mine.tried;
+		return mine;
 	}
-	return mine;
+	return { ...mine, tried: true };
 }
 
 /** Forgets a todo that is in the account. False if it was changed here since
