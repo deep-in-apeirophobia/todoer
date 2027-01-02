@@ -161,11 +161,8 @@ async function refresh() {
 			if (page.query) shareMatches(page.days);
 		}
 		save({ state, inbox: app.inbox, past: app.history.days });
-		if (!listening) {
-			// What changed between the answer and now went unheard.
-			listen();
-			touch();
-		}
+		// What changed since the answer went unheard, so it is read again.
+		if (!listening) listen(true);
 		bringGuestTodos();
 	} catch (err) {
 		if (mine !== run || signedOut(err)) return;
@@ -332,9 +329,10 @@ async function bringGuestTodos() {
 		if (added) say(added);
 		return;
 	}
-	// Another tab is at it, or it failed: look again later, and then less often.
-	moveAfter = Date.now() + moveWait;
-	setTimeout(touch, moveWait + 100);
+	// Another tab is at it, or it failed: then it is tried less and less often.
+	const wait = done ? moveWait : 2000;
+	moveAfter = Date.now() + wait;
+	setTimeout(touch, wait + 100);
 	if (!done) return;
 	moveWait = Math.min(moveWait * 2, 3_600_000);
 	say(`${added} Could not add ${todos(done.left)} from this browser yet. Nothing is lost, and it will be tried again.`.trim());
@@ -348,9 +346,9 @@ let unsubscribe = () => {};
 let lastDay = localDay();
 let clock: ReturnType<typeof setInterval> | undefined;
 
-function listen() {
+function listen(late = false) {
 	unsubscribe();
-	unsubscribe = onChange(touch);
+	unsubscribe = onChange(touch, late);
 	listening = true;
 }
 
