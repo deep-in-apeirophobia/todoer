@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import { cubicOut } from "svelte/easing";
 	import Slip from "./components/Slip.svelte";
 	import Stroke from "./components/Stroke.svelte";
@@ -54,7 +55,8 @@
 	}
 
 	$effect(() => {
-		if (signedIn) start();
+		// Only the page decides this, not the lists that start() looks at.
+		if (signedIn) untrack(start);
 		else forget(); // signing out leads here
 	});
 	// A guest has today's list and nothing else.
